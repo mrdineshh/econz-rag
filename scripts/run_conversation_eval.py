@@ -5,12 +5,16 @@ Runs the whole-conversation gold set (eval/conversation_gold.json) through the r
 models, and reports every turn that did not behave as expected. Unlike the unit tests, nothing about the model is stubbed:
 this is the check that catches "it answered, but with the wrong thing".
 
-    python scripts/run_conversation_eval.py                       # every case once
+    python scripts/run_conversation_eval.py                       # the gate: every case, 2 runs each
     python scripts/run_conversation_eval.py --repeat 3            # model judgements can flap: 3 runs each
-    python scripts/run_conversation_eval.py --only dcgc_paste_after_ask
+    python scripts/run_conversation_eval.py --only dcgc_paste_after_ask   # exploring one case (never passes the gate)
     python scripts/run_conversation_eval.py --library path/to/lib.py   # a module with install(pipeline_module) that swaps retrieval
 
-Exit code 1 when any check fails. Results are written to eval/runs/conversation_<timestamp>.json.
+It is the RELEASE GATE: thresholds are in eval/release_gate.json, accepted failures in eval/accepted_failures.json (see
+src/evaluation/release_gate.py for the rules). Exit code 1 when the verdict is BLOCKED. The report written to
+eval/runs/conversation_<timestamp>.json holds the run metadata (code revision, models, prompt fingerprint, evaluation
+set, knowledge base), the gate decision, and for every turn the classification, validation result, retrieval and
+per-stage timing, so two reports can be compared.
 """
 from __future__ import annotations
 
@@ -125,28 +129,60 @@ def run_case(case: dict, process, make_store) -> list:
             break
         problems = check_turn(resp, turn.get("expect", {}))
         rows.append({"say": turn["say"][:100], "outcome": classify(resp), "problems": problems,
-                     "text": answer_text(resp)[:700], "docs": source_docs(resp), "seconds": round(time.perf_counter() - started, 1)})
+                     "text": answer_text(resp)[:700], "docs": source_docs(resp), "seconds": round(time.perf_counter() - started, 1),
+                     **turn_record(resp)})
     return rows
+
+
+def turn_record(resp) -> dict:
+    """What the system did on this turn, for comparing runs: its classification, validation result, retrieval and timing."""
+    g = resp.grounded_response
+    pkg = getattr(resp, "evidence_package", None)
+    plan = getattr(getattr(resp, "resolved_query", None), "retrieval_plan", None)
+    return {
+        "classification": {
+            "route": getattr(resp, "route", "") or "normal",
+            "answer_intent": getattr(g, "intent", None),
+            "turn_intent": getattr(getattr(getattr(resp, "resolved_query", None), "turn_intent", None), "value", None),
+            "retrieval_mode": getattr(plan, "retrieval_mode", None),
+            "clarification": bool(getattr(resp, "clarification_needed", False)),
+        },
+        "validation": {
+            "grounded": getattr(g, "is_grounded", None), "evidence_summary": getattr(g, "evidence_summary", None),
+            "error": (getattr(g, "error", "") or getattr(resp, "error", "") or None),
+            "proposal_basis": bool(getattr(resp, "proposal_basis", False)),
+        },
+        "retrieval": {
+            "chunks": getattr(pkg, "final_count", None), "retrieval_ms": getattr(pkg, "retrieval_latency_ms", None),
+            "rerank_ms": getattr(pkg, "reranking_latency_ms", None), "total_ms": getattr(pkg, "total_latency_ms", None),
+        } if pkg is not None else None,
+        "trace": getattr(resp, "trace", None),
+    }
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--repeat", type=int, default=1)
-    ap.add_argument("--only", default="")
+    ap.add_argument("--repeat", type=int, default=2, help="runs per case (the gate needs at least eval/release_gate.json min_repeats)")
+    ap.add_argument("--only", default="", help="comma-separated case ids (a partial run can never PASS the gate)")
     ap.add_argument("--library", default="")
+    ap.add_argument("--gate-config", default=str(ROOT / "eval" / "release_gate.json"))
+    ap.add_argument("--accepted", default=str(ROOT / "eval" / "accepted_failures.json"))
     args = ap.parse_args()
 
     from dotenv import load_dotenv
     load_dotenv(ROOT / ".env")
     from src.conversation import conversational_pipeline as cp
     from src.conversation.conversation_store import InMemoryConversationStore
+    from src.evaluation import release_gate, run_metadata
+    lib = None
     if args.library:
         spec = importlib.util.spec_from_file_location("eval_library", args.library)
         lib = importlib.util.module_from_spec(spec); spec.loader.exec_module(lib)
         lib.install(cp)
 
+    all_cases = json.load(open(GOLD, encoding="utf-8"))["cases"]
     only = {s.strip() for s in args.only.split(",") if s.strip()}
-    cases = [c for c in json.load(open(GOLD, encoding="utf-8"))["cases"] if not only or c["id"] in only]
+    cases = [c for c in all_cases if not only or c["id"] in only]
     report, failed = [], 0
     for case in cases:
         runs = [run_case(case, cp.process_conversation_turn, InMemoryConversationStore) for _ in range(args.repeat)]
@@ -162,13 +198,36 @@ def main() -> int:
                         print(f"        x {p}")
         report.append({"id": case["id"], "status": status, "runs": runs})
 
+    gate_cfg = release_gate.load_json(args.gate_config, {})
+    accepted = release_gate.load_json(args.accepted, {}).get("accepted", [])
+    decision = release_gate.evaluate(report, all_cases, gate_cfg, accepted)       # against the WHOLE set: a partial run cannot pass
+    metadata = run_metadata.collect(GOLD, lib, args.library, {"repeat": args.repeat, "only": sorted(only) or None, "partial": bool(only)})
+
     out = ROOT / "eval" / "runs"
     out.mkdir(parents=True, exist_ok=True)
     path = out / f"conversation_{time.strftime('%Y%m%d_%H%M%S')}.json"
-    json.dump(report, open(path, "w", encoding="utf-8"), indent=1)
-    total = len(cases) * args.repeat
-    print(f"\n{total - failed}/{total} case-runs clean. Report: {path}")
-    return 1 if failed else 0
+    json.dump({"metadata": metadata, "gate": decision, "cases": report}, open(path, "w", encoding="utf-8"), indent=1)
+
+    t, lat = decision["totals"], decision["latency"]
+    print(f"\n{'=' * 78}\nRELEASE GATE: {decision['verdict']}")
+    for reason in decision["reasons"]:
+        print(f"  - {reason}")
+    print(f"clean case-runs: {t['clean']}/{t['case_runs']} ({t['clean_rate']:.1%}); cases: {t['cases']}; repeats: {args.repeat}")
+    for sev, v in decision["by_severity"].items():
+        if v["case_runs"]:
+            print(f"  {sev:8} {v['clean']}/{v['case_runs']} clean")
+    for e in decision["accepted"]:
+        print(f"  ACCEPTED failure: {e['case']} ({e['severity']}, {e['clean_runs']}) by {e['accepted_by']}: {e['reason']}")
+    if decision["uncovered_categories"]:
+        print("  categories with no case yet: " + ", ".join(f"{k} {release_gate.CATEGORIES[k]}" for k in decision["uncovered_categories"]))
+    if lat:
+        a = lat["all"]
+        print(f"latency (seconds): p50 {a['p50']}  p95 {a['p95']}  max {a['max']}  "
+              f"({'gated' if decision['latency_gated'] else 'reported only: no baseline threshold set'})")
+    print(f"revision {metadata['application_revision']} (dirty: {metadata['git']['dirty']}), prompts {metadata['prompts']['hash']}, "
+          f"model {metadata['generation_model']}, knowledge base: {metadata['knowledge_base'].get('source')}")
+    print(f"Report: {path}")
+    return 1 if decision["verdict"] == "BLOCKED" else 0
 
 
 if __name__ == "__main__":

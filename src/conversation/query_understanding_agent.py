@@ -951,7 +951,8 @@ def _call_adk_agent(
         except Exception as exc:
             error_holder.append(exc)
 
-    thread = threading.Thread(target=_run_gemini, daemon=True)
+    from src.utils.stage_timing import in_context
+    thread = threading.Thread(target=in_context(_run_gemini), daemon=True)      # (keeps this call in the turn's timing)
     thread.start()
     thread.join(timeout=12)  # 12-second hard timeout
 

@@ -1,0 +1,4 @@
+{
+  "description": "Failures a person has reviewed and accepted for a release. An accepted failure does not block the gate but is listed in every report. Each entry needs case_id, reason, accepted_by and date. Remove an entry when the failure is fixed.",
+  "accepted": []
+}

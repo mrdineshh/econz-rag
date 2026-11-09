@@ -1,0 +1,8 @@
+{
+  "description": "Thresholds for the release gate (scripts/run_conversation_eval.py). Changing a threshold is a deliberate, reviewed decision: do it in its own commit with the reason. Latency thresholds are null (not enforced) until a baseline has been measured on the staging system.",
+  "min_clean_rate": 0.95,
+  "critical_min_clean_rate": 1.0,
+  "min_repeats": 2,
+  "latency_p95_max_s": null,
+  "latency_max_s": null
+}

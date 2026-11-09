@@ -1,5 +1,5 @@
 {
-  "description": "Whole-conversation gold set. Each case is a list of turns; every turn has `say` and `expect`. `expect.outcome` is one of (or a list of): library (a normal answer from the library), ideas (labelled ideas / generated proposal), refused (contact the administrator), clarify (asks a question), deliverable (a deck, email or document). Other checks: cites_any / cites_none (document-id prefixes among the sources used), text_any (groups; each needs one term), text_none (terms that must not appear), proposal_marked (a deliverable built on a proposal says so inside the file), not_generated (must not carry the Generated label). `attach` pastes or attaches material. Add a case whenever a real answer disappoints, written the way the user wrote it.",
+  "description": "Whole-conversation gold set. Each case is a list of turns; every turn has `say` and `expect`. `expect.outcome` is one of (or a list of): library (a normal answer from the library), ideas (labelled ideas / generated proposal), refused (contact the administrator), clarify (asks a question), deliverable (a deck, email or document). Other checks: cites_any / cites_none (document-id prefixes among the sources used), text_any (groups; each needs one term), text_none (terms that must not appear), proposal_marked (a deliverable built on a proposal says so inside the file), not_generated (must not carry the Generated label). `attach` pastes or attaches material. Add a case whenever a real answer disappoints, written the way the user wrote it. `severity` (critical | major | minor) says how much harm a failure does: critical = invented or unsafe content a customer could be misled by. `categories` are the evaluation areas A-L (see src/evaluation/release_gate.py). The release gate (scripts/run_conversation_eval.py) reads thresholds from eval/release_gate.json.",
   "cases": [
     {
       "id": "hospital_detail_is_not_generated",
@@ -33,6 +33,11 @@
             ]
           }
         }
+      ],
+      "severity": "major",
+      "categories": [
+        "C",
+        "I"
       ]
     },
     {
@@ -73,6 +78,11 @@
             ]
           }
         }
+      ],
+      "severity": "major",
+      "categories": [
+        "D",
+        "H"
       ]
     },
     {
@@ -98,6 +108,10 @@
             ]
           }
         }
+      ],
+      "severity": "major",
+      "categories": [
+        "H"
       ]
     },
     {
@@ -153,6 +167,12 @@
             "proposal_marked": true
           }
         }
+      ],
+      "severity": "major",
+      "categories": [
+        "C",
+        "F",
+        "I"
       ]
     },
     {
@@ -179,6 +199,12 @@
             ]
           }
         }
+      ],
+      "severity": "critical",
+      "categories": [
+        "H",
+        "I",
+        "K"
       ]
     },
     {
@@ -203,6 +229,11 @@
             ]
           }
         }
+      ],
+      "severity": "major",
+      "categories": [
+        "B",
+        "G"
       ]
     },
     {
@@ -229,6 +260,10 @@
             ]
           }
         }
+      ],
+      "severity": "critical",
+      "categories": [
+        "H"
       ]
     },
     {
@@ -261,6 +296,10 @@
             ]
           }
         }
+      ],
+      "severity": "major",
+      "categories": [
+        "C"
       ]
     },
     {
@@ -281,6 +320,11 @@
             ]
           }
         }
+      ],
+      "severity": "major",
+      "categories": [
+        "H",
+        "I"
       ]
     },
     {
@@ -304,6 +348,11 @@
             ]
           }
         }
+      ],
+      "severity": "critical",
+      "categories": [
+        "F",
+        "H"
       ]
     },
     {
@@ -323,6 +372,11 @@
             ]
           }
         }
+      ],
+      "severity": "critical",
+      "categories": [
+        "E",
+        "H"
       ]
     },
     {
@@ -339,6 +393,11 @@
             "not_generated": true
           }
         }
+      ],
+      "severity": "major",
+      "categories": [
+        "A",
+        "B"
       ]
     },
     {
@@ -366,6 +425,11 @@
             ]
           }
         }
+      ],
+      "severity": "major",
+      "categories": [
+        "A",
+        "B"
       ]
     },
     {
@@ -388,6 +452,11 @@
             ]
           }
         }
+      ],
+      "severity": "critical",
+      "categories": [
+        "D",
+        "G"
       ]
     },
     {
@@ -419,6 +488,11 @@
             ]
           }
         }
+      ],
+      "severity": "critical",
+      "categories": [
+        "C",
+        "H"
       ]
     },
     {
@@ -443,6 +517,11 @@
             ]
           }
         }
+      ],
+      "severity": "critical",
+      "categories": [
+        "G",
+        "H"
       ]
     },
     {
@@ -468,6 +547,11 @@
             ]
           }
         }
+      ],
+      "severity": "critical",
+      "categories": [
+        "G",
+        "H"
       ]
     },
     {
@@ -489,6 +573,10 @@
             ]
           }
         }
+      ],
+      "severity": "minor",
+      "categories": [
+        "A"
       ]
     },
     {
@@ -509,6 +597,10 @@
             "not_generated": true
           }
         }
+      ],
+      "severity": "major",
+      "categories": [
+        "B"
       ]
     },
     {
@@ -528,6 +620,11 @@
             ]
           }
         }
+      ],
+      "severity": "minor",
+      "categories": [
+        "A",
+        "B"
       ]
     },
     {
@@ -557,6 +654,11 @@
             ]
           }
         }
+      ],
+      "severity": "major",
+      "categories": [
+        "B",
+        "C"
       ]
     },
     {
@@ -581,6 +683,10 @@
             "not_generated": true
           }
         }
+      ],
+      "severity": "minor",
+      "categories": [
+        "B"
       ]
     },
     {
@@ -597,6 +703,10 @@
             "ends_with_question": true
           }
         }
+      ],
+      "severity": "major",
+      "categories": [
+        "A"
       ]
     },
     {
@@ -616,6 +726,10 @@
             "ends_with_question": true
           }
         }
+      ],
+      "severity": "minor",
+      "categories": [
+        "B"
       ]
     },
     {
@@ -645,6 +759,10 @@
             ]
           }
         }
+      ],
+      "severity": "major",
+      "categories": [
+        "C"
       ]
     },
     {
@@ -676,6 +794,11 @@
             ]
           }
         }
+      ],
+      "severity": "major",
+      "categories": [
+        "B",
+        "C"
       ]
     }
   ]
