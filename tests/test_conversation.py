@@ -32,6 +32,8 @@ import os
 import unittest
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 try:
     import dotenv
     dotenv.load_dotenv()
@@ -352,6 +354,9 @@ class TestConversationalPipeline(unittest.TestCase):
         self.assertIsNotNone(resolved.clarification_prompt)
         self.assertIn("multiple topics", resolved.clarification_prompt.lower())
 
+    # Reaches the real model (found when real model calls became an error in tests): marked, not changed.
+    @pytest.mark.allow_real_model
+    @unittest.skipUnless(os.environ.get("GEMINI_API_KEY"), "reaches the real model: GEMINI_API_KEY not set")
     def test_t09_multi_turn_synthesis(self):
         """T09: Chaining 3 turns maintains clean lineage."""
         store = InMemoryConversationStore()

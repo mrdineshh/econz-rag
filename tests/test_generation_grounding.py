@@ -12,8 +12,11 @@ Validates:
 4. Intent routing and flag extraction for synthesis, consult, and deliverable requests.
 """
 
+import os
 import sys
 from pathlib import Path
+
+import pytest
 
 # Add project root to sys.path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -161,6 +164,9 @@ def test_generation_output_schema():
 
 # ── 3. Test Intent Classification & Entity Extraction ─────────────────────────
 
+# One of its queries is not matched by the rules and goes to the real model (found when real model calls became an error).
+@pytest.mark.allow_real_model
+@pytest.mark.skipif(not os.environ.get("GEMINI_API_KEY"), reason="reaches the real model: GEMINI_API_KEY not set")
 def test_classifier_synthesis_intent():
     """Verify synthesis queries route to SYNTHESIS intent."""
     queries = [

@@ -38,6 +38,8 @@ from dataclasses import dataclass, field
 from typing import List, Optional
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 try:
     import dotenv
     dotenv.load_dotenv()
@@ -444,6 +446,7 @@ class TestMetadataAssembly(unittest.TestCase):
 # T21 — Integration test (requires GEMINI_API_KEY)
 # ═══════════════════════════════════════════════════════════════════════════════
 
+@pytest.mark.allow_real_model
 @unittest.skipUnless(
     os.environ.get("GEMINI_API_KEY"),
     "T21 skipped: GEMINI_API_KEY not set",

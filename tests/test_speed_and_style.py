@@ -182,6 +182,7 @@ SELF_CONTAINED = [
 
 
 @pytest.mark.parametrize("query", SELF_CONTAINED)
+@pytest.mark.offline_profile_only        # asserts the rule path needs no model; in production every message is read by the model first
 def test_self_contained_knowledge_questions_need_no_model_call(no_llm, query):
     result = understand_query(query, [], "")
     assert result.category == QueryCategory.RAG_QUERY
@@ -201,6 +202,7 @@ FOLLOW_UPS = [
 
 
 @pytest.mark.parametrize("query", FOLLOW_UPS)
+@pytest.mark.offline_profile_only
 def test_follow_ups_still_go_to_the_model_which_resolves_what_they_refer_to(monkeypatch, query):
     seen = []
     monkeypatch.setattr(qua, "_call_adk_agent", lambda *a, **k: seen.append(a) or qua.QueryUnderstandingResult(
@@ -254,6 +256,7 @@ def _run_turn(query, deliverable_status, monkeypatch):
     return resp, gen_calls, agent_calls
 
 
+@pytest.mark.offline_profile_only
 def test_a_validated_deliverable_skips_the_second_full_generation(no_llm, monkeypatch):
     resp, gen_calls, agent_calls = _run_turn("Prepare a sales pitch for manufacturing quality inspection", "PASS", monkeypatch)
     assert agent_calls, "the deliverable agent should have run"
@@ -265,6 +268,7 @@ def test_a_validated_deliverable_skips_the_second_full_generation(no_llm, monkey
     assert "pitch" in g.sections[0].claims[0].text.lower()
 
 
+@pytest.mark.offline_profile_only
 def test_a_failed_deliverable_still_gets_a_real_answer(no_llm, monkeypatch):
     resp, gen_calls, _ = _run_turn("Prepare a sales pitch for manufacturing quality inspection", "FAIL", monkeypatch)
     assert len(gen_calls) == 1                                       # fall back to the normal answer

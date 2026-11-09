@@ -5,8 +5,12 @@ Regression tests for the critical bug where innovation/synthesis queries
 were falling through or failing to execute the synthesis pipeline and echoing FIN-001.
 """
 
+import os
 import sys
 from pathlib import Path
+
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.generation.classifier import classify_intent_full, extract_company_name
@@ -58,6 +62,9 @@ def test_extract_requested_vertical_healthcare_precedence():
     assert vertical == "healthcare"
 
 
+# Reaches the real model although its docstring says offline (found when real model calls became an error in tests).
+@pytest.mark.allow_real_model
+@pytest.mark.skipif(not os.environ.get("GEMINI_API_KEY"), reason="reaches the real model: GEMINI_API_KEY not set")
 def test_end_to_end_synthesis_pipeline_produces_healthcare_not_fintech():
     """
     Verify full deterministic/offline synthesis path produces a healthcare application

@@ -70,6 +70,7 @@ DELIVERABLE_REQUESTS = [
 
 
 @pytest.mark.parametrize("query", COMPANY_QUESTIONS)
+@pytest.mark.offline_profile_only        # pins the keyword-rule path (no model); the live path is covered by eval/understanding_gold.json
 def test_questions_about_econz_are_answered_from_the_knowledge_base(no_llm, query):
     result = understand_query(query, [], "")
     assert result.category == QueryCategory.RAG_QUERY, f"{query!r} was routed to {result.category}"
@@ -78,11 +79,13 @@ def test_questions_about_econz_are_answered_from_the_knowledge_base(no_llm, quer
 
 
 @pytest.mark.parametrize("query", SMALL_TALK)
+@pytest.mark.offline_profile_only
 def test_greetings_thanks_and_assistant_meta_stay_conversational(no_llm, query):
     assert understand_query(query, [], "").category == QueryCategory.CHAT
 
 
 @pytest.mark.parametrize("query", DELIVERABLE_REQUESTS)
+@pytest.mark.offline_profile_only
 def test_company_wording_does_not_hijack_deliverable_requests(no_llm, query):
     assert understand_query(query, [], "").category in (QueryCategory.DELIVERABLE, QueryCategory.DELIVERABLE_FOLLOWUP)
 
