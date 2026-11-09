@@ -141,6 +141,32 @@ def test_a_utility_model_is_used_for_the_small_calls_only(monkeypatch):
     assert cfg.GENERATION_MODEL != "gemini-2.5-flash-lite"                 # the answer writer is untouched
 
 
+# ── evidence sent for a list ─────────────────────────────────────────────────
+
+def _long_chunk_package(length=2000):
+    from dataclasses import replace
+    from tests.test_attachments_pipeline import _item, _package
+    return _package([replace(_item("L1", "FIN-001"), content="A" * length)])
+
+
+def test_a_list_gets_the_same_chunk_length_as_before_by_default():
+    from src.generation import prompt_builder_v2 as pb
+    from src.generation.intent_classifier import IntentType
+    assert pb._MAX_CHARS_PER_CHUNK_LIST == pb._MAX_CHARS_PER_CHUNK
+    _, user, _ = pb.build_prompt("list use cases", _long_chunk_package(), IntentType.USE_CASE_DISCOVERY)
+    assert "A" * pb._MAX_CHARS_PER_CHUNK in user and "A" * (pb._MAX_CHARS_PER_CHUNK + 1) not in user and "[truncated]" in user
+
+
+def test_a_list_can_use_shorter_chunks_without_touching_detailed_answers(monkeypatch):
+    from src.generation import prompt_builder_v2 as pb
+    from src.generation.intent_classifier import IntentType
+    monkeypatch.setattr(pb, "_MAX_CHARS_PER_CHUNK_LIST", 300)
+    _, list_prompt, _ = pb.build_prompt("list use cases", _long_chunk_package(), IntentType.USE_CASE_DISCOVERY)
+    _, detail_prompt, _ = pb.build_prompt("tell me about fraud detection", _long_chunk_package(), IntentType.FACTUAL_LOOKUP)
+    assert "A" * 300 in list_prompt and "A" * 301 not in list_prompt
+    assert "A" * pb._MAX_CHARS_PER_CHUNK in detail_prompt                         # a detailed answer still sees the full chunk
+
+
 # ── embeddings ───────────────────────────────────────────────────────────────
 
 class _FakeEmbedClient:

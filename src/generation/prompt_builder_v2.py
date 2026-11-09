@@ -46,6 +46,7 @@ _MAX_EVIDENCE_CHARS: int  = int(os.environ.get("GENERATION_MAX_EVIDENCE_TOKENS",
 # A complete use-case list needs EVERY use case in front of the model, and a single use case can be
 # several thousand characters, so lists get a larger budget (env GENERATION_MAX_EVIDENCE_CHARS_LIST).
 _MAX_EVIDENCE_CHARS_LIST: int = int(os.environ.get("GENERATION_MAX_EVIDENCE_CHARS_LIST", "60000"))
+_MAX_CHARS_PER_CHUNK_LIST: int = int(os.environ.get("GENERATION_MAX_CHARS_PER_CHUNK_LIST", str(_MAX_CHARS_PER_CHUNK)))
 
 # Characters that are unsafe inside evidence tags (control / null / escape)
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -84,7 +85,7 @@ def _sanitize_metadata_field(value: str) -> str:
     return value
 
 
-def _format_evidence_block(item: "EvidenceItem", include_content: bool = True) -> str:
+def _format_evidence_block(item: "EvidenceItem", include_content: bool = True, chunk_chars: Optional[int] = None) -> str:
     """
     Render one EvidenceItem as a prompt-safe XML evidence block.
 
@@ -103,8 +104,9 @@ def _format_evidence_block(item: "EvidenceItem", include_content: bool = True) -
     doc_type    = _sanitize_metadata_field(item.doc_type)
     section     = _sanitize_metadata_field(item.section_heading_original or item.section)
     content_raw = _sanitize_text(item.content or "")
-    content     = content_raw[:_MAX_CHARS_PER_CHUNK]
-    if len(content_raw) > _MAX_CHARS_PER_CHUNK:
+    limit       = chunk_chars or _MAX_CHARS_PER_CHUNK
+    content     = content_raw[:limit]
+    if len(content_raw) > limit:
         content += " [truncated]"
 
     header = (
@@ -133,6 +135,7 @@ def _assemble_evidence_blocks(
     items: List["EvidenceItem"],
     group_by_industry: bool = False,
     max_chars: Optional[int] = None,
+    chunk_chars: Optional[int] = None,
 ) -> Tuple[str, List[str]]:
     """
     Convert evidence items into the evidence section of the prompt.
@@ -155,7 +158,7 @@ def _assemble_evidence_blocks(
         for industry_name, industry_items in sorted(grouped.items()):
             blocks.append(f"\n### Industry: {_sanitize_metadata_field(industry_name)}\n")
             for item in industry_items:
-                block = _format_evidence_block(item)
+                block = _format_evidence_block(item, chunk_chars=chunk_chars)
                 if total_chars + len(block) > budget:
                     break
                 blocks.append(block)
@@ -163,7 +166,7 @@ def _assemble_evidence_blocks(
                 total_chars += len(block)
     else:
         for item in items:
-            block = _format_evidence_block(item)
+            block = _format_evidence_block(item, chunk_chars=chunk_chars)
             if total_chars + len(block) > budget:
                 break
             blocks.append(block)
@@ -433,10 +436,14 @@ def build_prompt(
         if _cases:
             ordered_items = _cases + [i for i in ordered_items if i not in _cases]
 
+    _is_list = intent == IntentType.USE_CASE_DISCOVERY and answer_mode != "refine"
     evidence_blocks_str, included_ids = _assemble_evidence_blocks(
         items=ordered_items,
         group_by_industry=group_by_industry,
-        max_chars=_MAX_EVIDENCE_CHARS_LIST if (intent == IntentType.USE_CASE_DISCOVERY and answer_mode != "refine") else None,
+        max_chars=_MAX_EVIDENCE_CHARS_LIST if _is_list else None,
+        # A list answer is a name and one line per use case, so it needs less of each chunk than a detailed answer
+        # does. Default = the general limit (unchanged); GENERATION_MAX_CHARS_PER_CHUNK_LIST lowers it for lists only.
+        chunk_chars=_MAX_CHARS_PER_CHUNK_LIST if _is_list else None,
     )
 
     # Base system prompt (length rules chosen from the intent)
