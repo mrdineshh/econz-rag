@@ -228,7 +228,8 @@ def main() -> int:
     if cost:
         c, tin, tout = cost["llm_calls"], cost["tokens_in"], cost["tokens_out"]
         print(f"per turn: model calls mean {c['mean']} p50 {c['p50']} p95 {c['p95']} max {c['max']}; tokens in mean {tin['mean']:.0f} "
-              f"p95 {tin['p95']:.0f}; tokens out mean {tout['mean']:.0f} p95 {tout['p95']:.0f}; total tokens {cost['total_tokens_in']} in / "
+              f"p95 {tin['p95']:.0f}; tokens out mean {tout['mean']:.0f} p95 {tout['p95']:.0f}; total tokens {cost['total_tokens_in']} in "
+              f"({cost.get('total_tokens_in_cached', 0)} of them served from the provider's cache) / "
               f"{cost['total_tokens_out']} out over {cost['turns']} turns")
         print("  where it goes (per turn):")
         for name, v in list(cost["by_caller"].items())[:8]:

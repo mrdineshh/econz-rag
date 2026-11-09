@@ -382,7 +382,7 @@ Respond in valid JSON with schema:
                 system_instruction=system_instruction,
                 temperature=0.0,
                 response_mime_type="application/json",
-                **thinking_kwargs(),
+                **thinking_kwargs(model),
             ),
         )
 

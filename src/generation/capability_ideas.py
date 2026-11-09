@@ -108,7 +108,7 @@ def _json_call(system: str, contents: str, temperature: float = 0) -> dict:
             "response_mime_type": "application/json",
             "temperature": temperature,
             "http_options": {"timeout": 25000},
-            **thinking_kwargs(),
+            **thinking_kwargs(cfg.UTILITY_MODEL),
         },
     )
     raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", (response.text or "").strip())

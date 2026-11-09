@@ -111,6 +111,26 @@ def test_tokens_are_counted_per_call_and_cost_appears_only_when_prices_are_confi
     assert stage_timing.finish_trace()["estimated_cost_usd"] == round((1000 * 0.30 + 250 * 2.50) / 1_000_000, 6)
 
 
+def test_cached_input_tokens_are_counted_and_billed_at_the_cached_price_only_when_it_is_set(monkeypatch):
+    class Models(_FakeModels):
+        def generate_content(self, **kw):
+            return SimpleNamespace(text="x", usage_metadata=SimpleNamespace(prompt_token_count=3000, candidates_token_count=100,
+                                                                            thoughts_token_count=0, cached_content_token_count=2500))
+    client = _TimedClient(SimpleNamespace(models=Models()))
+    monkeypatch.setenv("GEMINI_PRICE_INPUT_PER_MTOK", "1.00")
+    monkeypatch.setenv("GEMINI_PRICE_OUTPUT_PER_MTOK", "4.00")
+    monkeypatch.delenv("GEMINI_PRICE_CACHED_INPUT_PER_MTOK", raising=False)
+    stage_timing.start_trace()
+    client.models.generate_content(model="m", contents="x")
+    summary = stage_timing.finish_trace()
+    assert summary["tokens_in"] == 3000 and summary["tokens_in_cached"] == 2500
+    assert summary["estimated_cost_usd"] == round((3000 * 1.00 + 100 * 4.00) / 1_000_000, 6)      # no cached price: upper bound
+    monkeypatch.setenv("GEMINI_PRICE_CACHED_INPUT_PER_MTOK", "0.10")
+    stage_timing.start_trace()
+    client.models.generate_content(model="m", contents="x")
+    assert stage_timing.finish_trace()["estimated_cost_usd"] == round((500 * 1.00 + 2500 * 0.10 + 100 * 4.00) / 1_000_000, 6)
+
+
 def test_a_response_without_usage_counts_no_tokens():
     client, _ = _client()
     stage_timing.start_trace()

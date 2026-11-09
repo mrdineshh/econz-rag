@@ -370,7 +370,7 @@ def _llm_pass(query: str) -> Tuple[List[DeliverableType], List[DeliverableType],
             config={
                 "system_instruction": _LLM_SYSTEM,
                 "response_mime_type": "application/json",
-                **__import__("src.utils.gemini_client", fromlist=["thinking_kwargs"]).thinking_kwargs(),
+                **__import__("src.utils.gemini_client", fromlist=["thinking_kwargs"]).thinking_kwargs(_model),
             },
         )
         raw = response.text.strip()

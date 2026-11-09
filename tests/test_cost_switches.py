@@ -83,17 +83,19 @@ def _confirm_calls(calls):
 JUDGE = {"verdict": "IDEAS", "relevant_doc_ids": ["RET-004"], "reasoning": "x"}
 
 
-def test_three_independent_reviews_by_default(monkeypatch):
-    calls = _fake_model(monkeypatch, PLAN, JUDGE)
-    ci.find_capability_evidence(REQUEST, _search)
-    assert _confirm_calls(calls) == 3 and cfg.CAPABILITY_CONFIRM_LOOKS == 3
-
-
-def test_one_review_when_set_to_one(monkeypatch):
-    monkeypatch.setenv("CAPABILITY_CONFIRM_LOOKS", "1")
+def test_one_review_by_default(monkeypatch):
+    # (the default was 3 until the measured run showed one review keeps every ideas / refusal case clean)
+    monkeypatch.delenv("CAPABILITY_CONFIRM_LOOKS", raising=False)
     calls = _fake_model(monkeypatch, PLAN, JUDGE)
     pkg, match = ci.find_capability_evidence(REQUEST, _search)
-    assert _confirm_calls(calls) == 1 and match.found and pkg is not None
+    assert _confirm_calls(calls) == 1 and cfg.CAPABILITY_CONFIRM_LOOKS == 1 and match.found and pkg is not None
+
+
+def test_three_independent_reviews_when_set_to_three(monkeypatch):
+    monkeypatch.setenv("CAPABILITY_CONFIRM_LOOKS", "3")
+    calls = _fake_model(monkeypatch, PLAN, JUDGE)
+    ci.find_capability_evidence(REQUEST, _search)
+    assert _confirm_calls(calls) == 3
 
 
 def test_a_single_review_still_blocks_what_it_does_not_confirm(monkeypatch):
@@ -106,7 +108,7 @@ def test_a_nonsense_number_of_reviews_falls_back_to_the_safe_minimum(monkeypatch
     monkeypatch.setenv("CAPABILITY_CONFIRM_LOOKS", "0")
     assert cfg.CAPABILITY_CONFIRM_LOOKS == 1
     monkeypatch.setenv("CAPABILITY_CONFIRM_LOOKS", "lots")
-    assert cfg.CAPABILITY_CONFIRM_LOOKS == 3
+    assert cfg.CAPABILITY_CONFIRM_LOOKS == 1
 
 
 # ── the utility model ────────────────────────────────────────────────────────
@@ -141,6 +143,36 @@ def test_a_utility_model_is_used_for_the_small_calls_only(monkeypatch):
     assert cfg.GENERATION_MODEL != "gemini-2.5-flash-lite"                 # the answer writer is untouched
 
 
+def test_the_thinking_setting_suits_the_model_the_call_is_for(monkeypatch):
+    # found by trying gemini-3.5-flash-lite: a thinking budget is rejected with HTTP 400, so 3.x models get no setting
+    from src.utils.gemini_client import thinking_kwargs
+    monkeypatch.delenv("LLM_THINKING_BUDGET", raising=False)
+    assert thinking_kwargs("gemini-2.5-flash") == {"thinking_config": {"thinking_budget": 0}}
+    assert thinking_kwargs("models/gemini-2.5-flash-lite") == {"thinking_config": {"thinking_budget": 0}}
+    assert thinking_kwargs("gemini-3.5-flash-lite") == {} and thinking_kwargs("gemini-3.1-flash-lite") == {}
+    assert thinking_kwargs("gemini-2.5-pro") == {}                                  # Pro cannot switch thinking off
+    assert thinking_kwargs() == thinking_kwargs(cfg.GENERATION_MODEL)               # default: the generation model, as before
+    monkeypatch.setenv("LLM_THINKING_BUDGET", "-1")
+    assert thinking_kwargs("gemini-2.5-flash") == {}                                # -1 = the model's own default
+
+
+def test_the_small_calls_pass_their_own_model_to_the_thinking_setting(monkeypatch):
+    monkeypatch.setenv("GEMINI_UTILITY_MODEL", "gemini-3.5-flash-lite")
+    sent = []
+
+    class Models:
+        def generate_content(self, **kw):
+            sent.append(kw)
+            return SimpleNamespace(text=json.dumps({"verdict": "NONE", "relevant_doc_ids": [], "reasoning": "x", "request_subject": "x"}))
+
+    import src.utils.gemini_client as gc
+    monkeypatch.setattr(gc, "get_gemini_client", lambda: SimpleNamespace(models=Models()))
+    check_scope("a request", _search("forecasting").items)
+    ci._json_call("system", "contents")
+    assert [k["model"] for k in sent] == ["gemini-3.5-flash-lite"] * 2
+    assert all("thinking_config" not in k["config"] for k in sent)                  # would have been a 400 from the service
+
+
 # ── evidence sent for a list ─────────────────────────────────────────────────
 
 def _long_chunk_package(length=2000):
@@ -149,12 +181,12 @@ def _long_chunk_package(length=2000):
     return _package([replace(_item("L1", "FIN-001"), content="A" * length)])
 
 
-def test_a_list_gets_the_same_chunk_length_as_before_by_default():
+def test_a_list_uses_the_measured_shorter_chunks_by_default():
     from src.generation import prompt_builder_v2 as pb
     from src.generation.intent_classifier import IntentType
-    assert pb._MAX_CHARS_PER_CHUNK_LIST == pb._MAX_CHARS_PER_CHUNK
+    assert pb._MAX_CHARS_PER_CHUNK_LIST == 900 and pb._MAX_EVIDENCE_CHARS_LIST == 36000 and pb._MAX_CHARS_PER_CHUNK == 1500
     _, user, _ = pb.build_prompt("list use cases", _long_chunk_package(), IntentType.USE_CASE_DISCOVERY)
-    assert "A" * pb._MAX_CHARS_PER_CHUNK in user and "A" * (pb._MAX_CHARS_PER_CHUNK + 1) not in user and "[truncated]" in user
+    assert "A" * 900 in user and "A" * 901 not in user and "[truncated]" in user
 
 
 def test_a_list_can_use_shorter_chunks_without_touching_detailed_answers(monkeypatch):

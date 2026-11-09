@@ -50,7 +50,7 @@ def label_unlabelled_claims(sections: List[Any]) -> bool:
                 "response_mime_type": "application/json",
                 "temperature": 0.0,
                 "http_options": {"timeout": 20000},
-                **thinking_kwargs(),
+                **thinking_kwargs(cfg.UTILITY_MODEL),
             },
         )
         labels = json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", (resp.text or "").strip())).get("labels", [])

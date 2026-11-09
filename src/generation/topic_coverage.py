@@ -45,7 +45,7 @@ def not_addressed(message: str, answer: str) -> List[str]:
             model=cfg.UTILITY_MODEL,
             contents=f"USER_MESSAGE:\n{message[:1500]}\n\nANSWER:\n{answer[:6000]}",
             config={"system_instruction": _PROMPT, "response_mime_type": "application/json", "temperature": 0,
-                    "http_options": {"timeout": 20000}, **thinking_kwargs()},
+                    "http_options": {"timeout": 20000}, **thinking_kwargs(cfg.UTILITY_MODEL)},
         )
         parsed = json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", (response.text or "").strip()))
         missing = [str(t).strip() for t in (parsed.get("not_addressed") or []) if str(t).strip()]

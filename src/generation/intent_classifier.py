@@ -302,7 +302,7 @@ def _semantic_fallback_classify(
         resp = client.models.generate_content(
             model=cfg.UTILITY_MODEL,
             contents=prompt,
-            config=thinking_kwargs() or None,
+            config=thinking_kwargs(cfg.UTILITY_MODEL) or None,
         )
         raw = resp.text.strip()
         if raw.startswith("```"):

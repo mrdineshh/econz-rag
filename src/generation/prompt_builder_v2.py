@@ -45,8 +45,10 @@ _MAX_CHARS_PER_CHUNK: int = int(os.environ.get("GENERATION_MAX_CHARS_PER_CHUNK",
 _MAX_EVIDENCE_CHARS: int  = int(os.environ.get("GENERATION_MAX_EVIDENCE_TOKENS", "12000"))
 # A complete use-case list needs EVERY use case in front of the model, and a single use case can be
 # several thousand characters, so lists get a larger budget (env GENERATION_MAX_EVIDENCE_CHARS_LIST).
-_MAX_EVIDENCE_CHARS_LIST: int = int(os.environ.get("GENERATION_MAX_EVIDENCE_CHARS_LIST", "60000"))
-_MAX_CHARS_PER_CHUNK_LIST: int = int(os.environ.get("GENERATION_MAX_CHARS_PER_CHUNK_LIST", str(_MAX_CHARS_PER_CHUNK)))
+# Lists were measured on the real-library evaluation (eval/conversation_gold.json, 26 cases x 2 runs, 52/52 clean): 900 characters
+# per chunk and a 36,000-character budget list the same use cases (the largest lists use ~45% fewer input tokens) as 1,500 / 60,000.
+_MAX_EVIDENCE_CHARS_LIST: int = int(os.environ.get("GENERATION_MAX_EVIDENCE_CHARS_LIST", "36000"))
+_MAX_CHARS_PER_CHUNK_LIST: int = int(os.environ.get("GENERATION_MAX_CHARS_PER_CHUNK_LIST", "900"))
 
 # Characters that are unsafe inside evidence tags (control / null / escape)
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")

@@ -910,7 +910,7 @@ def _call_adk_agent(
                     system_instruction=_AGENT_SYSTEM_PROMPT,
                     temperature=0.0,
                     response_mime_type="application/json",
-                    **thinking_kwargs(),
+                    **thinking_kwargs(model),
                 ),
             )
 

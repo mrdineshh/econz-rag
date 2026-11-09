@@ -21,18 +21,23 @@ try:
 except ImportError:
     pass
 
-def thinking_kwargs() -> dict:
+def thinking_kwargs(model: "str | None" = None) -> dict:
     """
     Generation-config fragment that switches off the model's hidden "thinking" phase.
 
     Gemini 2.5 Flash thinks by default, which made a one-slide JSON call take ~11 s instead of ~3.5 s
     (a full deck ~22 s). Our prompts are fully specified and every output is validated afterwards, so
     the extra reasoning buys nothing. LLM_THINKING_BUDGET=-1 restores the model default; a positive
-    number sets a token budget. Only applied to Flash models (Pro cannot disable thinking).
+    number sets a token budget. Only applied to Gemini 2.5 Flash models: Pro cannot disable thinking, and the newer
+    3.x models reject a thinking budget (HTTP 400: found when trying gemini-3.5-flash-lite), so they get no setting.
+
+    `model` is the model the call is for (default: the generation model), so a call that uses another model, such as the
+    utility model for the small classification calls, gets the setting that suits THAT model.
     """
     from src.config import cfg
     budget = cfg.LLM_THINKING_BUDGET
-    if budget < 0 or "flash" not in str(cfg.GENERATION_MODEL).lower():
+    name = str(model or cfg.GENERATION_MODEL).lower().removeprefix("models/")
+    if budget < 0 or "flash" not in name or not name.startswith("gemini-2.5"):
         return {}
     return {"thinking_config": {"thinking_budget": budget}}
 

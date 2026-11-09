@@ -152,7 +152,7 @@ def check_scope(query: str, items, context: str = "") -> ScopeVerdict:
                 "system_instruction": _SYSTEM_PROMPT,
                 "response_mime_type": "application/json",
                 "temperature": 0,
-                **thinking_kwargs(),
+                **thinking_kwargs(cfg.UTILITY_MODEL),
             },
         )
         parsed = _parse(response.text)

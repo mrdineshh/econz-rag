@@ -55,24 +55,27 @@ class TurnTrace:
             self._stage = None
             by_caller: Dict[str, Dict[str, Any]] = {}
             for c in self.calls:
-                agg = by_caller.setdefault(c["caller"], {"n": 0, "ms": 0.0, "failed": 0, "tokens_in": 0, "tokens_out": 0})
+                agg = by_caller.setdefault(c["caller"], {"n": 0, "ms": 0.0, "failed": 0, "tokens_in": 0, "tokens_out": 0, "tokens_cached": 0})
                 agg["n"] += 1
                 agg["ms"] = round(agg["ms"] + c["ms"], 1)
                 agg["failed"] += 0 if c["ok"] else 1
                 agg["tokens_in"] += (c.get("tokens") or {}).get("in", 0)
                 agg["tokens_out"] += (c.get("tokens") or {}).get("out", 0)
+                agg["tokens_cached"] += (c.get("tokens") or {}).get("cached", 0)
             generate = [c for c in self.calls if c["kind"] != "embed"]
             embed = [c for c in self.calls if c["kind"] == "embed"]
             tokens_in = sum((c.get("tokens") or {}).get("in", 0) for c in generate)
             tokens_out = sum((c.get("tokens") or {}).get("out", 0) for c in generate)   # includes any hidden "thinking" tokens
+            tokens_cached = sum((c.get("tokens") or {}).get("cached", 0) for c in generate)
             return {
                 "total_ms": round((now - self.started) * 1000.0, 1),
                 "stages_ms": {k: round(v, 1) for k, v in self.stages_ms.items()},
                 "llm_calls": len(generate),
                 "llm_ms": round(sum(c["ms"] for c in generate), 1),
                 "tokens_in": tokens_in,
+                "tokens_in_cached": tokens_cached,
                 "tokens_out": tokens_out,
-                "estimated_cost_usd": _estimate_cost(tokens_in, tokens_out),
+                "estimated_cost_usd": _estimate_cost(tokens_in, tokens_out, tokens_cached),
                 "embed_calls": len(embed),
                 "embed_ms": round(sum(c["ms"] for c in embed), 1),
                 "failed_calls": sum(1 for c in self.calls if not c["ok"]),
@@ -80,11 +83,14 @@ class TurnTrace:
             }
 
 
-def _estimate_cost(tokens_in: int, tokens_out: int) -> Optional[float]:
+def _estimate_cost(tokens_in: int, tokens_out: int, tokens_cached: int = 0) -> Optional[float]:
     """
     Dollars for the turn, ONLY when the prices are configured (GEMINI_PRICE_INPUT_PER_MTOK and
     GEMINI_PRICE_OUTPUT_PER_MTOK, dollars per million tokens). No price is built in: they change, and a stale number
     is worse than none. Without them the report shows tokens, which is the real unit of cost.
+
+    Input tokens the provider served from its cache are billed lower. If GEMINI_PRICE_CACHED_INPUT_PER_MTOK is set they use
+    it; if not, they are counted at the full input price, so the estimate is an upper bound, never an understatement.
     """
     import os
     try:
@@ -92,7 +98,12 @@ def _estimate_cost(tokens_in: int, tokens_out: int) -> Optional[float]:
         price_out = float(os.environ["GEMINI_PRICE_OUTPUT_PER_MTOK"])
     except (KeyError, ValueError):
         return None
-    return round((tokens_in * price_in + tokens_out * price_out) / 1_000_000.0, 6)
+    try:
+        price_cached = float(os.environ["GEMINI_PRICE_CACHED_INPUT_PER_MTOK"])
+    except (KeyError, ValueError):
+        price_cached = price_in
+    cached = max(0, min(tokens_cached, tokens_in))
+    return round(((tokens_in - cached) * price_in + cached * price_cached + tokens_out * price_out) / 1_000_000.0, 6)
 
 
 def start_trace() -> TurnTrace:
@@ -133,9 +144,10 @@ def tokens_of(response: Any) -> Optional[Dict[str, int]]:
     try:
         tokens_in = int(getattr(usage, "prompt_token_count", 0) or 0)
         out = int(getattr(usage, "candidates_token_count", 0) or 0) + int(getattr(usage, "thoughts_token_count", 0) or 0)
+        cached = int(getattr(usage, "cached_content_token_count", 0) or 0)     # part of `in` served from the provider's cache
     except (TypeError, ValueError):
         return None
-    return {"in": tokens_in, "out": out} if (tokens_in or out) else None
+    return {"in": tokens_in, "out": out, "cached": cached} if (tokens_in or out) else None
 
 
 def in_context(fn: Callable[..., Any]) -> Callable[..., Any]:

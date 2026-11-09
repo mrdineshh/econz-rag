@@ -781,7 +781,7 @@ def _call_director_llm(user_query: str) -> RetrievalPlan:
         config={
             "system_instruction": _DIRECTOR_SYSTEM_PROMPT,
             "response_mime_type": "application/json",
-            **thinking_kwargs(),
+            **thinking_kwargs(_model),
         },
     )
     latency_ms = (time.perf_counter() - t0) * 1000

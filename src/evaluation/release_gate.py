@@ -113,14 +113,16 @@ def cost_stats(report: List[Dict[str, Any]]) -> Dict[str, Any]:
     callers: Dict[str, Dict[str, float]] = {}
     for _, trace in turns:
         for name, agg in (trace.get("by_caller") or {}).items():
-            slot = callers.setdefault(name, {"calls": 0, "ms": 0.0, "tokens_in": 0, "tokens_out": 0})
+            slot = callers.setdefault(name, {"calls": 0, "ms": 0.0, "tokens_in": 0, "tokens_out": 0, "tokens_cached": 0})
             slot["calls"] += agg.get("n", 0)
             slot["ms"] += agg.get("ms", 0.0)
             slot["tokens_in"] += agg.get("tokens_in", 0)
             slot["tokens_out"] += agg.get("tokens_out", 0)
+            slot["tokens_cached"] += agg.get("tokens_cached", 0)
     n = len(turns)
     by_caller = {name: {"calls_per_turn": round(v["calls"] / n, 2), "seconds_per_turn": round(v["ms"] / 1000.0 / n, 2),
-                        "tokens_in_per_turn": round(v["tokens_in"] / n), "tokens_out_per_turn": round(v["tokens_out"] / n)}
+                        "tokens_in_per_turn": round(v["tokens_in"] / n), "tokens_out_per_turn": round(v["tokens_out"] / n),
+                        "tokens_cached_per_turn": round(v["tokens_cached"] / n)}
                  for name, v in sorted(callers.items(), key=lambda kv: -(kv[1]["tokens_in"] + 4 * kv[1]["tokens_out"]))}
     by_outcome: Dict[str, Dict[str, Any]] = {}
     for outcome in sorted({o for o, _ in turns}):
@@ -135,6 +137,7 @@ def cost_stats(report: List[Dict[str, Any]]) -> Dict[str, Any]:
         "tokens_out": block([t.get("tokens_out", 0) for _, t in turns]),
         "embed_calls": block([t.get("embed_calls", 0) for _, t in turns]),
         "total_tokens_in": sum(t.get("tokens_in", 0) for _, t in turns),
+        "total_tokens_in_cached": sum(t.get("tokens_in_cached", 0) for _, t in turns),   # the part the provider served from its cache
         "total_tokens_out": sum(t.get("tokens_out", 0) for _, t in turns),
         "estimated_cost_usd_total": round(sum(costs), 4) if costs else None,
         "by_outcome": by_outcome,
