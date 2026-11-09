@@ -101,7 +101,7 @@ def _json_call(system: str, contents: str, temperature: float = 0) -> dict:
     from src.utils.gemini_client import get_gemini_client, thinking_kwargs
 
     response = get_gemini_client().models.generate_content(
-        model=os.environ.get("GEMINI_GENERATION_MODEL", cfg.GENERATION_MODEL),
+        model=cfg.UTILITY_MODEL,
         contents=contents,
         config={
             "system_instruction": system,
@@ -200,9 +200,6 @@ _CONFIRM_PROMPT = (
 )
 
 
-_CONFIRM_LOOKS = 3
-
-
 def _words_in(phrase: str, text: str) -> bool:
     """Whether at least three consecutive words of `phrase` really appear, in order, in `text`."""
     wanted = re.findall(r"[a-z0-9]+", (phrase or "").lower())
@@ -217,9 +214,10 @@ def confirm_capabilities(need: str, items, match: CapabilityMatch) -> Capability
     docs = [d for d in _docs_payload(items) if d["id"] in set(match.relevant_doc_ids)]
     proposed = [{**d, "job_it_would_do": match.transfers.get(d["id"], "")} for d in docs]
     prompt = f"NEED:\n{need}\n\nPROPOSED:\n{json.dumps(proposed, indent=2)}"
+    looks = cfg.CAPABILITY_CONFIRM_LOOKS            # 1 = one review (temperature 0); more = independent reviews that must all agree
 
     def once() -> tuple[set, str]:
-        parsed = _json_call(_CONFIRM_PROMPT, prompt, temperature=0.5)
+        parsed = _json_call(_CONFIRM_PROMPT, prompt, temperature=0.5 if looks > 1 else 0)
         said = set()
         for entry in parsed.get("checked") or parsed.get("confirmed") or []:
             if (isinstance(entry, dict) and entry.get("same_output", True) is not False
@@ -232,8 +230,11 @@ def confirm_capabilities(need: str, items, match: CapabilityMatch) -> Capability
         from concurrent.futures import ThreadPoolExecutor
         from src.utils.stage_timing import in_context
         task = in_context(once)                 # worker threads: keep the calls counted in this turn's timing
-        with ThreadPoolExecutor(max_workers=_CONFIRM_LOOKS) as pool:
-            results = list(pool.map(lambda _: task(), range(_CONFIRM_LOOKS)))
+        if looks == 1:
+            results = [task()]                  # no thread pool for a single review
+        else:
+            with ThreadPoolExecutor(max_workers=looks) as pool:
+                results = list(pool.map(lambda _: task(), range(looks)))
     except Exception as exc:
         print(f"[capability_ideas] could not confirm capabilities ({type(exc).__name__}: {exc})")
         return CapabilityMatch(need=need, reasoning=f"unconfirmed: {exc}")

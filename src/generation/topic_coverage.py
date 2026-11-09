@@ -42,7 +42,7 @@ def not_addressed(message: str, answer: str) -> List[str]:
     try:
         from src.utils.gemini_client import get_gemini_client, thinking_kwargs
         response = get_gemini_client().models.generate_content(
-            model=os.environ.get("GEMINI_GENERATION_MODEL", cfg.GENERATION_MODEL),
+            model=cfg.UTILITY_MODEL,
             contents=f"USER_MESSAGE:\n{message[:1500]}\n\nANSWER:\n{answer[:6000]}",
             config={"system_instruction": _PROMPT, "response_mime_type": "application/json", "temperature": 0,
                     "http_options": {"timeout": 20000}, **thinking_kwargs()},

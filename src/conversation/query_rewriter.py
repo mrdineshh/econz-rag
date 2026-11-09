@@ -372,7 +372,8 @@ Respond in valid JSON with schema:
 
         from src.utils.gemini_client import get_gemini_client
         client = get_gemini_client()   # shared, keeps its connection open
-        model = os.environ.get("GEMINI_GENERATION_MODEL", "gemini-2.5-flash")
+        from src.config import cfg as _cfg
+        model = _cfg.UTILITY_MODEL
         from src.utils.gemini_client import thinking_kwargs
         resp = client.models.generate_content(
             model=model,

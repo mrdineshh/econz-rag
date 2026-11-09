@@ -297,9 +297,10 @@ def _semantic_fallback_classify(
                 for i in evidence_package.items[:12]
             )) or "none",
         )
+        from src.config import cfg
         from src.utils.gemini_client import thinking_kwargs
         resp = client.models.generate_content(
-            model=os.environ.get("GEMINI_GENERATION_MODEL", "gemini-2.5-flash"),
+            model=cfg.UTILITY_MODEL,
             contents=prompt,
             config=thinking_kwargs() or None,
         )

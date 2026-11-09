@@ -34,13 +34,16 @@ def label_unlabelled_claims(sections: List[Any]) -> bool:
     total = sum(len(s.claims) for s in sections)
     if not todo or total == 0 or len(todo) > 40:
         return False
+    from src.config import cfg as _switch
+    if not _switch.LLM_CLAIM_LABELS:           # switched off: leave the writer's wording as it is (no model call)
+        return False
     try:
         from src.config import cfg
         from src.utils.gemini_client import get_gemini_client, thinking_kwargs
 
         numbered = "\n".join(f"{i + 1}. {c.text.strip()}" for i, c in enumerate(todo))
         resp = get_gemini_client().models.generate_content(
-            model=cfg.GENERATION_MODEL,
+            model=cfg.UTILITY_MODEL,
             contents=numbered,
             config={
                 "system_instruction": _SYSTEM,

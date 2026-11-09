@@ -361,7 +361,8 @@ def _llm_pass(query: str) -> Tuple[List[DeliverableType], List[DeliverableType],
     try:
         import os as _os
         from src.utils.gemini_client import get_gemini_client
-        _model = _os.environ.get("GEMINI_GENERATION_MODEL", "gemini-2.5-flash")
+        from src.config import cfg as _cfg
+        _model = _cfg.UTILITY_MODEL
         client = get_gemini_client()
         response = client.models.generate_content(
             model=_model,

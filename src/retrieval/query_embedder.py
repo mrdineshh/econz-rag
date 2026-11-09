@@ -34,6 +34,42 @@ def embed_query_texts(
     if len(queries) == 1:
         return [embed_query_text(queries[0], model, dimension, client, max_retries, retry_delay_s)]
 
+    if client is None:
+        # Default client (production): use the same cache as single queries and send only the texts not seen recently.
+        # A vector for a given model, size and text never changes and carries no user data, so sharing it is safe.
+        config = get_embedding_config()
+        keys = [(model or config["model"], dimension or config["dimension"], q) for q in queries]
+        found: dict = {}
+        with _CACHE_LOCK:
+            for key in keys:
+                if key in _CACHE:
+                    _CACHE.move_to_end(key)
+                    found[key] = list(_CACHE[key])
+        missing = list(dict.fromkeys(q for q, key in zip(queries, keys) if key not in found))
+        if missing:
+            fresh = _embed_batch(missing, model, dimension, None, max_retries, retry_delay_s)
+            with _CACHE_LOCK:
+                for q, vec in zip(missing, fresh):
+                    key = (model or config["model"], dimension or config["dimension"], q)
+                    found[key] = list(vec)
+                    _CACHE[key] = list(vec)
+                while len(_CACHE) > _CACHE_MAX:
+                    _CACHE.popitem(last=False)
+        return [list(found[key]) for key in keys]
+    return _embed_batch(queries, model, dimension, client, max_retries, retry_delay_s)
+
+
+def _embed_batch(
+    queries: List[str],
+    model: Optional[str],
+    dimension: Optional[int],
+    client: Optional[Any],
+    max_retries: int,
+    retry_delay_s: float,
+) -> List[List[float]]:
+    """One embedding request for several texts (no cache)."""
+    if len(queries) == 1:
+        return [_embed_one(queries[0], model, dimension, client, max_retries, retry_delay_s)]
     config = get_embedding_config()
     active_model = model or config["model"]
     active_dim = dimension or config["dimension"]

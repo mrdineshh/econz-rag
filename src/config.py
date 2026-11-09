@@ -137,6 +137,33 @@ class _Config:
         (instead of only declining). Falls back to declining when no capability genuinely fits."""
         return _bool("CAPABILITY_IDEAS", True)
 
+    # ── Cost and speed switches. Each can be turned off alone, so a change that hurts quality can be bisected and reverted.
+    @property
+    def SMALL_TALK_SHORTCUT(self) -> bool:
+        """Answer a bare greeting / thanks / goodbye from a fixed reply, with no model call (conversation/small_talk.py)."""
+        return _bool("SMALL_TALK_SHORTCUT", True)
+
+    @property
+    def DIRECTOR_LLM(self) -> bool:
+        """Let the model plan retrieval when no rule does. Off: the rule-based plan is used (one model call fewer per turn)."""
+        return _bool("DIRECTOR_LLM", True)
+
+    @property
+    def LLM_CLAIM_LABELS(self) -> bool:
+        """Ask the model to label answer sentences Challenge / Solution / Outcome when the writer left them unlabelled."""
+        return _bool("LLM_CLAIM_LABELS", True)
+
+    @property
+    def CAPABILITY_CONFIRM_LOOKS(self) -> int:
+        """Independent sceptical reviews of a proposed idea; all must agree (1 = a single review)."""
+        return max(1, _int("CAPABILITY_CONFIRM_LOOKS", 3))
+
+    @property
+    def UTILITY_MODEL(self) -> str:
+        """Model for the small classification / judging calls (understanding, scope gate, planner, judges, labels).
+        Defaults to the generation model, so nothing changes until it is set (for example to a smaller, cheaper model)."""
+        return _str("GEMINI_UTILITY_MODEL", "") or self.GENERATION_MODEL
+
     @property
     def NEED_UNCLEAR_MESSAGE(self) -> str:
         """Said when a requested topic is not in the library and the request does not say what to achieve."""

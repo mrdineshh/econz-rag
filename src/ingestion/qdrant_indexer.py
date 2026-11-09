@@ -104,7 +104,8 @@ def get_genai_client() -> Any:
         client = _genai_clients.get(api_key)
         if client is None:
             from google import genai
-            client = genai.Client(api_key=api_key)
+            from src.utils.gemini_client import _TimedClient     # so query-embedding calls appear in the per-turn timing
+            client = _TimedClient(genai.Client(api_key=api_key))
             _genai_clients[api_key] = client
         return client
 

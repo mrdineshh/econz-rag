@@ -146,7 +146,7 @@ def check_scope(query: str, items, context: str = "") -> ScopeVerdict:
         from src.utils.gemini_client import get_gemini_client, thinking_kwargs
 
         response = get_gemini_client().models.generate_content(
-            model=os.environ.get("GEMINI_GENERATION_MODEL", cfg.GENERATION_MODEL),
+            model=cfg.UTILITY_MODEL,
             contents=f"USER_REQUEST:\n{query}\n\n{attached}RETRIEVED_DOCS:\n{json.dumps(docs, indent=2)}",
             config={
                 "system_instruction": _SYSTEM_PROMPT,

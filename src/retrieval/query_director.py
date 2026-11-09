@@ -765,11 +765,15 @@ def plan_retrieval_rules(user_query: str) -> Optional[RetrievalPlan]:
 
 # ── LLM Retrieval Planner ──────────────────────────────────────────────────────
 
+class _DirectorSwitchedOff(Exception):
+    """Raised to take the rule-based fallback when the model planner is switched off (not a failure)."""
+
 def _call_director_llm(user_query: str) -> RetrievalPlan:
     from src.utils.gemini_client import get_gemini_client, thinking_kwargs
 
     t0 = time.perf_counter()
-    _model = os.environ.get("GEMINI_GENERATION_MODEL", "gemini-2.5-flash")
+    from src.config import cfg as _cfg
+    _model = _cfg.UTILITY_MODEL
     client = get_gemini_client()
     response = client.models.generate_content(
         model=_model,
@@ -911,13 +915,17 @@ def direct_query(user_query: str) -> RetrievalPlan:
         )
         return rule_plan
 
-    # Step 3: LLM Planning Agent
+    # Step 3: LLM Planning Agent (DIRECTOR_LLM=false: skip it and use the rule-based plan below, one model call fewer)
+    from src.config import cfg as _cfg
     try:
+        if not _cfg.DIRECTOR_LLM:
+            raise _DirectorSwitchedOff("DIRECTOR_LLM is off")
         llm_plan = _call_director_llm(user_query)
         llm_plan.deliverable_intent = deliverable_intent
         return llm_plan
     except Exception as exc:
-        print(f"[query_director] LLM director failed ({exc}), using fallback.")
+        if not isinstance(exc, _DirectorSwitchedOff):
+            print(f"[query_director] LLM director failed ({exc}), using fallback.")
         industries = extract_all_target_industries(user_query)
         is_comp = detect_completeness_intent(user_query)
         mode = RetrievalMode.FILTERED_LIST.value if (is_comp and industries) else RetrievalMode.SEMANTIC.value

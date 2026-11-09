@@ -899,7 +899,8 @@ def _call_adk_agent(
         try:
             from src.utils.gemini_client import get_gemini_client
             client = get_gemini_client()   # shared, keeps its connection open
-            model = os.environ.get("GEMINI_GENERATION_MODEL", "gemini-2.5-flash")
+            from src.config import cfg as _cfg
+            model = _cfg.UTILITY_MODEL          # a classification call: may use a smaller model (see config)
 
             from src.utils.gemini_client import thinking_kwargs
             response = client.models.generate_content(
@@ -1020,6 +1021,18 @@ def understand_query(
 
     history = conversation_history or []
     from src.config import cfg
+
+    # A bare "hi" / "thanks" / "bye" needs no model: a fixed reply (see conversation/small_talk.py, which is strict about
+    # what counts). This saves the ~3,000-token understanding call and, in the rule path, the call that writes the reply.
+    if cfg.SMALL_TALK_SHORTCUT:
+        from src.conversation import small_talk
+        _small_talk_reply = small_talk.reply_for(raw_query)
+        if _small_talk_reply:
+            return QueryUnderstandingResult(
+                category=QueryCategory.CHAT, standalone_query="", deliverable_type="", deliverable_types=[],
+                chat_response=_small_talk_reply, active_industries=[], resolved_reference="", confidence=1.0,
+                source="small_talk", rationale="A bare greeting, thanks or goodbye: answered without the model.",
+            )
 
     # The language model decides what the message means. It is given the user's own words (the
     # deliverable vocabulary is in its prompt), so no keyword rule can override it. The keyword rules
