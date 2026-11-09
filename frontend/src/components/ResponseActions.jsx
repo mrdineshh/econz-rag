@@ -1,0 +1,104 @@
+/**
+ * src/components/ResponseActions.jsx
+ * Compact action row under an answer: Copy, Regenerate, Revise with AI, and the useful / not useful
+ * feedback buttons. Regenerate asks the same question again; Revise with AI puts a starter in the composer.
+ * A "not useful" rating asks what was wrong (optional): the administrator reviews rated answers.
+ */
+
+import { useState } from 'react';
+import { Icon } from './Icon.jsx';
+import { sendFeedback } from '../lib/api.js';
+
+const SHARED_NOTE = 'Your rating, this answer and your note are shared with the administrator.';
+
+export function ResponseActions({ sessionId, turnNumber, text, onCopy, onRegenerate, onRevise }) {
+  const [rating, setRating] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState(false);
+  const [askWhy, setAskWhy] = useState(false);       // after a "not useful": what was wrong?
+  const [why, setWhy] = useState('');
+  const [sentWhy, setSentWhy] = useState(false);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text || '');
+      setCopied(true);
+      if (onCopy) onCopy();
+      setTimeout(() => setCopied(false), 1600);
+    } catch {
+      setError(true);
+    }
+  };
+
+  const rate = async (value) => {
+    setError(false);
+    setSentWhy(false);
+    const previous = rating;
+    setRating(value);
+    setAskWhy(value === 'down');
+    try {
+      await sendFeedback({ sessionId, turnNumber, rating: value });
+    } catch {
+      setRating(previous);
+      setAskWhy(false);
+      setError(true);
+    }
+  };
+
+  const sendReason = async (e) => {
+    e.preventDefault();
+    setError(false);
+    try {
+      await sendFeedback({ sessionId, turnNumber, rating: 'down', reason: why.trim() });
+      setAskWhy(false);
+      setSentWhy(Boolean(why.trim()));
+    } catch {
+      setError(true);
+    }
+  };
+
+  return (
+    <>
+      <div className="response-actions" role="group" aria-label="Answer actions">
+        <button type="button" className="action-btn" onClick={copy}>
+          <Icon name={copied ? 'check' : 'copy'} /> {copied ? 'Copied' : 'Copy'}
+        </button>
+        {onRegenerate && (
+          <button type="button" className="action-btn" onClick={onRegenerate}>
+            <Icon name="refresh" /> Regenerate
+          </button>
+        )}
+        {onRevise && (
+          <button type="button" className="action-btn" onClick={onRevise}>
+            <Icon name="sparkle" /> Revise with AI
+          </button>
+        )}
+        <span className="action-spacer" />
+        {error && <span className="feedback-error">Could not save</span>}
+        {sentWhy && <span className="feedback-thanks" role="status">Thanks, that helps</span>}
+        <button type="button" className={`action-btn action-icon${rating === 'up' ? ' active' : ''}`} onClick={() => rate('up')} aria-pressed={rating === 'up'} aria-label="Useful" title="Useful (your rating is shared with the administrator)">
+          <Icon name="thumbup" />
+        </button>
+        <button type="button" className={`action-btn action-icon${rating === 'down' ? ' active' : ''}`} onClick={() => rate('down')} aria-pressed={rating === 'down'} aria-label="Not useful" title="Not useful (your rating is shared with the administrator)">
+          <Icon name="thumbdown" />
+        </button>
+      </div>
+
+      {askWhy && (
+        <form className="feedback-why" onSubmit={sendReason}>
+          <label className="feedback-why-label" htmlFor={`why-${turnNumber}`}>What was wrong? <span>(optional)</span></label>
+          <div className="feedback-why-row">
+            <input
+              id={`why-${turnNumber}`} type="text" className="feedback-why-input" value={why} maxLength={500}
+              placeholder="For example: it should have been a library answer, a fact is wrong, too long…"
+              onChange={(e) => setWhy(e.target.value)} autoFocus
+            />
+            <button type="submit" className="btn-pill btn-pill--primary">Send</button>
+            <button type="button" className="btn-pill" onClick={() => setAskWhy(false)}>Skip</button>
+          </div>
+          <p className="feedback-share">{SHARED_NOTE}</p>
+        </form>
+      )}
+    </>
+  );
+}

@@ -1,0 +1,6 @@
+# Development / test tooling (not installed in the production image).
+-r requirements.txt
+-r requirements-rerank.txt   # the test-suite exercises CrossEncoderReranker
+
+pytest>=8,<10
+psycopg2-binary        # only used by scripts/check_postgres.py

@@ -1,0 +1,55 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Build output
+dist/
+build/
+frontend/node_modules/
+
+# Generated documents and logs
+*.pptx
+*.docx
+*.eml
+# ...but the checked-in document/presentation templates are source, not output
+!templates/**/*.docx
+!templates/**/*.pptx
+*.log
+
+# Editor / OS leftovers
+*.bak
+*.lnk
+*.swp
+.DS_Store
+
+# Local databases and generated data (never commit; re-generatable from the ingestion scripts)
+data/*.db
+data/outputs/
+data/qdrant_db/**/*.lock
+data/template_inspection_report.json
+
+# Scratch work and one-off result dumps
+scratch/
+
+# Evaluation run outputs: real model answers drawn from the knowledge base. Re-generatable with
+# scripts/run_conversation_eval.py; never commit.
+eval/runs/
+
+# Knowledge-base content and the vector index: company data, not source code. They stay out of git;
+# cloud deploys upload them from the working folder (.gcloudignore does not read this file), and a fresh clone
+# rebuilds them with the ingestion scripts.
+data/qdrant_db/
+artifacts/ingestion/chunk_manifest.json
+
+# Phase 1 generated inventory artifacts (large, re-generatable)
+artifacts/ingestion/source_inventory.json
+artifacts/ingestion/source_inventory_report.txt

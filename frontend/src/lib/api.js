@@ -1,0 +1,426 @@
+/**
+ * src/lib/api.js
+ * All fetch() calls to the FastAPI backend, centralized in one module.
+ *
+ * Security:
+ *   - Every request that touches user-owned data sends an Authorization header
+ *     with a fresh Firebase ID token.
+ *   - The backend verifies the token server-side and uses the uid it extracts.
+ *   - user_id is NEVER sent in the request body.
+ */
+
+import { FirebaseAuth } from './firebaseAuth.js';
+import { consumeSSE } from './sse.js';
+import { HttpError, describeError } from './errors.js';
+import { fileToBase64 } from './attachments.js';
+
+const API_BASE =
+  typeof window !== 'undefined' && window.location.protocol.startsWith('http')
+    ? window.location.origin
+    : 'http://127.0.0.1:8000';
+
+export { API_BASE };
+
+/**
+ * Returns an Authorization header object with a fresh Firebase ID token.
+ * Falls back to an empty object if the user is not signed in.
+ */
+async function authHeader() {
+  const token = await FirebaseAuth.getIdToken();
+  if (!token) return {};
+  return { Authorization: `Bearer ${token}` };
+}
+
+// ── Who am I, bug reports ─────────────────────────────────────────────────────
+
+/** The signed-in user and role from the server: { uid, email, is_admin }. The server decides the role. */
+export async function fetchMe() {
+  const res = await fetch(`${API_BASE}/api/me`, { headers: { ...(await authHeader()) } });
+  if (!res.ok) throw new Error(`Could not load your account (${res.status}).`);
+  return res.json();
+}
+
+async function jsonOrThrow(res, fallback) {
+  if (res.ok) return res.json();
+  const err = await res.json().catch(() => ({}));
+  throw new HttpError(res.status, describeError(err.detail, fallback));
+}
+
+/** Report a bug. `images` are [{ name, data_b64 }]. Resolves with { id, status }. */
+export async function submitBugReport({ description, context = {}, images = [] }) {
+  const res = await fetch(`${API_BASE}/api/bugs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(await authHeader()) },
+    body: JSON.stringify({ description, context, ...(images.length ? { images } : {}) }),
+  });
+  return jsonOrThrow(res, `The bug report could not be sent (${res.status}).`);
+}
+
+/** Administrator: the reports (status = open | resolved | all) with { counts: { open, resolved } }. */
+export async function fetchAdminBugs(status = 'open') {
+  const res = await fetch(`${API_BASE}/api/admin/bugs?status=${encodeURIComponent(status)}`, {
+    headers: { ...(await authHeader()) },
+  });
+  return jsonOrThrow(res, `Could not load the bug reports (${res.status}).`);
+}
+
+/** Administrator: how many bug reports and use case requests are waiting. { open_bugs, open_requests } */
+export async function fetchAdminSummary() {
+  const res = await fetch(`${API_BASE}/api/admin/summary`, { headers: { ...(await authHeader()) } });
+  return jsonOrThrow(res, `Could not load the admin summary (${res.status}).`);
+}
+
+/** Administrator: use cases people asked for that the library does not have (status = open | handled | all). */
+export async function fetchAdminRequests(status = 'open') {
+  const res = await fetch(`${API_BASE}/api/admin/requests?status=${encodeURIComponent(status)}`, {
+    headers: { ...(await authHeader()) },
+  });
+  return jsonOrThrow(res, `Could not load the requests (${res.status}).`);
+}
+
+/** Administrator: mark a request handled or open again, with an optional note. */
+export async function setRequestStatus(requestId, status, note = '') {
+  const res = await fetch(`${API_BASE}/api/admin/requests/${requestId}/status`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(await authHeader()) },
+    body: JSON.stringify({ status, note }),
+  });
+  return jsonOrThrow(res, `Could not update the request (${res.status}).`);
+}
+
+/** Administrator: answers users rated (status = pending | correct | wrong | all; rating = any | up | down). */
+export async function fetchAdminReviews(status = 'pending', rating = 'any') {
+  const query = `status=${encodeURIComponent(status)}&rating=${encodeURIComponent(rating)}`;
+  const res = await fetch(`${API_BASE}/api/admin/reviews?${query}`, { headers: { ...(await authHeader()) } });
+  return jsonOrThrow(res, `Could not load the answer reviews (${res.status}).`);
+}
+
+/** Administrator: say whether an answer was right (verdict = correct | wrong | pending), with an optional note. */
+export async function setReviewVerdict(reviewId, verdict, note = '') {
+  const res = await fetch(`${API_BASE}/api/admin/reviews/${reviewId}/verdict`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(await authHeader()) },
+    body: JSON.stringify({ verdict, note }),
+  });
+  return jsonOrThrow(res, `Could not save the verdict (${res.status}).`);
+}
+
+/**
+ * Administrator: a screenshot as an object URL (revoke it when done). The browser cannot send the
+ * Authorization header with a plain <img src>, so the bytes are fetched with it and shown from memory.
+ */
+export async function fetchBugImageUrl(bugId, imageId) {
+  const res = await fetch(`${API_BASE}/api/admin/bugs/${bugId}/images/${imageId}`, {
+    headers: { ...(await authHeader()) },
+  });
+  if (!res.ok) throw new HttpError(res.status, `Could not load the screenshot (${res.status}).`);
+  return URL.createObjectURL(await res.blob());
+}
+
+/** Administrator: mark a report resolved or open again, with an optional note. */
+export async function setBugStatus(bugId, status, note = '') {
+  const res = await fetch(`${API_BASE}/api/admin/bugs/${bugId}/status`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(await authHeader()) },
+    body: JSON.stringify({ status, note }),
+  });
+  return jsonOrThrow(res, `Could not update the report (${res.status}).`);
+}
+
+// ── Feedback ──────────────────────────────────────────────────────────────────
+
+export async function sendFeedback({ sessionId, turnNumber, rating, reason = '' }) {
+  const res = await fetch(`${API_BASE}/api/feedback`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(await authHeader()) },
+    body: JSON.stringify({ session_id: sessionId, turn_number: turnNumber, rating, reason }),
+  });
+  if (!res.ok) throw new Error(`Feedback failed: ${res.status}`);
+  return res.json();
+}
+
+// ── Sessions ──────────────────────────────────────────────────────────────────
+
+export async function fetchSessions() {
+  const res = await fetch(`${API_BASE}/api/sessions`, {
+    headers: { ...(await authHeader()) },
+  });
+  if (!res.ok) throw new Error(`Failed to fetch sessions: ${res.status}`);
+  return res.json();
+}
+
+export async function fetchSessionHistory(sessionId) {
+  const res = await fetch(`${API_BASE}/api/sessions/${sessionId}`, {
+    headers: { ...(await authHeader()) },
+  });
+  if (!res.ok) throw new Error(`Failed to fetch session ${sessionId}: ${res.status}`);
+  return res.json();
+}
+
+export async function deleteSession(sessionId) {
+  const res = await fetch(`${API_BASE}/api/sessions/${sessionId}`, {
+    method: 'DELETE',
+    headers: { ...(await authHeader()) },
+  });
+  if (!res.ok) throw new Error(`Failed to delete session ${sessionId}: ${res.status}`);
+  return res.json();
+}
+
+export async function renameSession(sessionId, title) {
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(await authHeader()),
+  };
+  // Try PATCH first, fall back to POST rename endpoint
+  let res = await fetch(`${API_BASE}/api/sessions/${sessionId}`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify({ title }),
+  });
+  if (!res.ok) {
+    res = await fetch(`${API_BASE}/api/sessions/${sessionId}/rename`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ title }),
+    });
+  }
+  if (!res.ok) throw new Error(`Failed to rename session ${sessionId}: ${res.status}`);
+  return res.json();
+}
+
+// ── Generation ────────────────────────────────────────────────────────────────
+
+/**
+ * Throws a readable HttpError unless es is a successful event stream. A 200 that is not
+ * text/event-stream (e.g. a proxy returning an HTML page) is an error, not an empty answer.
+ */
+async function assertStream(res, fallbackMessage) {
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new HttpError(res.status, describeError(err.detail, fallbackMessage));
+  }
+  const type = res.headers?.get?.('content-type') || '';
+  if (!type.includes('text/event-stream')) {
+    throw new HttpError(res.status, 'The server returned an unexpected response. Please try again.');
+  }
+}
+
+/**
+ * Streaming variant of generatePitch (Server-Sent Events over POST).
+ *
+ * onEvent receives non-terminal events: { event: 'meta'|'status'|'delta', data }.
+ * Resolves with the same payload generatePitch returns. Rejects with StreamError (server-side
+ * failure), StreamInterruptedError (connection cut before a terminal event), StreamCancelledError,
+ * or the fetch AbortError when `signal` is aborted — an unfinished stream is never a success.
+ */
+export async function generatePitchStream({ query, sessionId, history = [], attachments = [], signal, onEvent }) {
+  const res = await fetch(`${API_BASE}/api/generate/stream`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      ...(await authHeader()),
+    },
+    body: JSON.stringify({
+      query, session_id: sessionId, history,
+      ...(attachments.length ? { attachments } : {}),
+    }),
+    signal,
+  });
+  await assertStream(res, `Generation failed (${res.status}).`);
+  return consumeSSE(res, onEvent);
+}
+
+/**
+ * Read one attached file into text on the server (documents, slides, PDFs, images, emails).
+ * Resolves with { name, kind, text, chars, truncated }; rejects with an Error whose message is
+ * safe to show to the user.
+ */
+export async function extractAttachment(file, { signal } = {}) {
+  const res = await fetch(`${API_BASE}/api/attachments/extract`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(await authHeader()) },
+    body: JSON.stringify({ name: file.name, data_b64: await fileToBase64(file) }),
+    signal,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new HttpError(res.status, describeError(err.detail, `${file.name} could not be read (${res.status}).`));
+  }
+  return res.json();
+}
+
+/**
+ * Revise (natural-language instruction) or regenerate (from the original request) a generated
+ * deliverable. Resolves with { deliverable: {type, format, content}, validation } for a
+ * VALIDATED new version; rejects otherwise, in which case the caller keeps its current draft.
+ */
+export async function reviseDeliverableStream({
+  sessionId, action, deliverableType = 'PITCH', originalQuery, chunkIds = [],
+  instruction, currentContent, signal, onEvent,
+}) {
+  const res = await fetch(`${API_BASE}/api/deliverable/revise`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      ...(await authHeader()),
+    },
+    body: JSON.stringify({
+      session_id: sessionId,
+      action,
+      deliverable_type: deliverableType,
+      original_query: originalQuery,
+      chunk_ids: chunkIds,
+      // regenerate must start from the original request only — never send the old draft
+      instruction: action === 'revise' ? instruction : undefined,
+      current_content: action === 'revise' ? currentContent : undefined,
+    }),
+    signal,
+  });
+  await assertStream(res, `Request failed (${res.status}).`);
+  return consumeSSE(res, onEvent);
+}
+
+// ── Source URLs ───────────────────────────────────────────────────────────────
+
+/**
+ * Downloads and source documents are protected: the browser cannot send an Authorization header
+ * with a plain link, so we ask the authenticated API for a short-lived signed link first and
+ * then open it. The tab is opened synchronously (inside the click) so popup blockers allow it.
+ */
+async function openProtected(kind, filename) {
+  const tab = window.open('', '_blank');
+  try {
+    const res = await fetch(`${API_BASE}/api/links/${kind}/${encodeURIComponent(filename)}`, {
+      headers: { ...(await authHeader()) },
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(describeError(err.detail, `Could not open the file (${res.status}).`));
+    }
+    const { url } = await res.json();
+    const target = /^https?:/i.test(url) ? url : `${API_BASE}${url}`;
+    if (tab) {
+      tab.opener = null;
+      tab.location.href = target;
+    } else {
+      window.open(target, '_blank', 'noopener');
+    }
+  } catch (err) {
+    if (tab) tab.close();
+    throw err;
+  }
+}
+
+export function openDownload(filename) {
+  return openProtected('download', filename);
+}
+
+export function openSource(filename) {
+  return openProtected('source', filename);
+}
+
+// ── Google Drive Integration ─────────────────────────────────────────────────
+
+export async function fetchDriveStatus() {
+  const res = await fetch(`${API_BASE}/api/drive/status`, {
+    headers: { ...(await authHeader()) },
+  });
+  if (!res.ok) throw new Error(`Failed to fetch Drive status: ${res.status}`);
+  return res.json();
+}
+
+export async function getDriveAuthUrl(loginHint) {
+  const params = new URLSearchParams();
+  if (loginHint) params.set('login_hint', loginHint);
+  const res = await fetch(`${API_BASE}/api/drive/auth-url?${params.toString()}`, {
+    headers: { ...(await authHeader()) },
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Failed to get Drive auth URL: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function disconnectDrive() {
+  const res = await fetch(`${API_BASE}/api/drive/disconnect`, {
+    method: 'POST',
+    headers: { ...(await authHeader()) },
+  });
+  if (!res.ok) throw new Error(`Failed to disconnect Drive: ${res.status}`);
+  return res.json();
+}
+
+export async function uploadDeliverableToDrive({ deliverableType, filename }) {
+  const res = await fetch(`${API_BASE}/api/drive/upload-deliverable`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(await authHeader()),
+    },
+    body: JSON.stringify({ deliverable_type: deliverableType, filename }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Drive upload failed: ${res.status}`);
+  }
+  return res.json();
+}
+
+/**
+ * Open OAuth popup and wait for authentication completion message.
+ */
+export async function connectGoogleDrive(loginHint) {
+  const { auth_url } = await getDriveAuthUrl(loginHint);
+  if (!auth_url) throw new Error('No authorization URL returned');
+
+  const width = 520;
+  const height = 640;
+  const left = window.screenX + (window.outerWidth - width) / 2;
+  const top = window.screenY + (window.outerHeight - height) / 2;
+
+  const popup = window.open(
+    auth_url,
+    'GoogleDriveConnect',
+    `width=${width},height=${height},left=${left},top=${top},status=no,resizable=yes`
+  );
+
+  if (!popup) {
+    throw new Error('Popup blocked. Please allow popups for this site to connect Google Drive.');
+  }
+
+  return new Promise((resolve, reject) => {
+    const messageHandler = (event) => {
+      // Ignore messages from other origins / windows: anyone could otherwise fake "connected".
+      if (event.origin !== window.location.origin || event.source !== popup) return;
+      if (event.data?.type === 'DRIVE_AUTH_SUCCESS') {
+        window.removeEventListener('message', messageHandler);
+        clearInterval(checkClosed);
+        resolve(event.data);
+      } else if (event.data?.type === 'DRIVE_AUTH_ERROR') {
+        window.removeEventListener('message', messageHandler);
+        clearInterval(checkClosed);
+        reject(new Error(event.data.error || 'Google Drive authorization failed'));
+      }
+    };
+
+    window.addEventListener('message', messageHandler);
+
+    const checkClosed = setInterval(() => {
+      if (popup.closed) {
+        clearInterval(checkClosed);
+        window.removeEventListener('message', messageHandler);
+        // Check drive status immediately in case message was missed
+        fetchDriveStatus()
+          .then((status) => {
+            if (status.connected) resolve(status);
+            else reject(new Error('Drive authorization was cancelled'));
+          })
+          .catch(reject);
+      }
+    }, 800);
+  });
+}
+

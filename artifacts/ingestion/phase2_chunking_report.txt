@@ -1,0 +1,132 @@
+============================================================
+  GCS SEMANTIC CHUNKING -- PHASE 2
+============================================================
+
+  Generated at      : 2026-10-22T05:11:28.850210+00:00
+  Source inventory  : C:\Users\GCP Intern 1\RAG-LLM\artifacts\ingestion\source_inventory.json
+
+============================================================
+  DOCUMENT COVERAGE
+============================================================
+  Phase 1 valid docs : 50
+  Documents processed: 50
+  Documents skipped  : 43
+  Processing errors  : 0
+  Total chunks       : 311
+
+============================================================
+  CHUNKS BY DOCUMENT TYPE
+============================================================
+  Document Type                    Docs   Chunks
+  ------------------------------ ------  -------
+  call-pitch-script                   8       88
+  company-overview                    8       33
+  email-templates                     8       32
+  one-pager                           8       40
+  technical-overview                  9       47
+  use-cases                           9       71
+  ------------------------------ ------  -------
+  Total                              50      311
+
+============================================================
+  CHUNKS BY INDUSTRY
+============================================================
+  Industry                              Docs   Chunks
+  ------------------------------------ -----  -------
+  AI & GenAI                               2       14
+  BFSI                                     6       37
+  Digital Native                           6       37
+  Healthcare                               6       37
+  IT/ITES                                  6       37
+  Manufacturing                            6       37
+  NBFC                                     6       37
+  Pharmaceuticals & Life Sciences          6       38
+  Retail & E-commerce                      6       37
+  ------------------------------------ -----  -------
+  Total                                   50      311
+
+============================================================
+  CHUNKS BY TYPE
+============================================================
+  use_case                                    71
+  objection_handling                          40
+  one_pager                                   40
+  email_template                              32
+  company_overview                            25
+  technical_section                           18
+  engagement_model                            16
+  positioning_statement                        8
+  discovery_questions                          8
+  competitive_differentiation                  8
+  closing                                      8
+  reference_architecture                       8
+  call_opener                                  7
+  value_proposition                            7
+  compliance                                   7
+  technical_context                            6
+  call_script_section                          2
+
+============================================================
+  PER-DOCUMENT CHUNK COUNTS
+============================================================
+  doc_ai_genai_technical_overview                            7 chunks
+  doc_ai_genai_use_cases                                     7 chunks
+  doc_bfsi_call_pitch_script                                11 chunks
+  doc_bfsi_company_overview                                  4 chunks
+  doc_bfsi_email_templates                                   4 chunks
+  doc_bfsi_one_pager                                         5 chunks
+  doc_bfsi_technical_overview                                5 chunks
+  doc_bfsi_use_cases                                         8 chunks
+  doc_digital_native_call_pitch_script                      11 chunks
+  doc_digital_native_company_overview                        4 chunks
+  doc_digital_native_email_templates                         4 chunks
+  doc_digital_native_one_pager                               5 chunks
+  doc_digital_native_technical_overview                      5 chunks
+  doc_digital_native_use_cases                               8 chunks
+  doc_healthcare_call_pitch_script                          11 chunks
+  doc_healthcare_company_overview                            4 chunks
+  doc_healthcare_email_templates                             4 chunks
+  doc_healthcare_one_pager                                   5 chunks
+  doc_healthcare_technical_overview                          5 chunks
+  doc_healthcare_use_cases                                   8 chunks
+  doc_it_ites_call_pitch_script                             11 chunks
+  doc_it_ites_company_overview                               4 chunks
+  doc_it_ites_email_templates                                4 chunks
+  doc_it_ites_one_pager                                      5 chunks
+  doc_it_ites_technical_overview                             5 chunks
+  doc_it_ites_use_cases                                      8 chunks
+  doc_manufacturing_call_pitch_script                       11 chunks
+  doc_manufacturing_company_overview                         4 chunks
+  doc_manufacturing_email_templates                          4 chunks
+  doc_manufacturing_one_pager                                5 chunks
+  doc_manufacturing_technical_overview                       5 chunks
+  doc_manufacturing_use_cases                                8 chunks
+  doc_nbfc_call_pitch_script                                11 chunks
+  doc_nbfc_company_overview                                  4 chunks
+  doc_nbfc_email_templates                                   4 chunks
+  doc_nbfc_one_pager                                         5 chunks
+  doc_nbfc_technical_overview                                5 chunks
+  doc_nbfc_use_cases                                         8 chunks
+  doc_pharma_call_pitch_script                              11 chunks
+  doc_pharma_company_overview                                5 chunks
+  doc_pharma_email_templates                                 4 chunks
+  doc_pharma_one_pager                                       5 chunks
+  doc_pharma_technical_overview                              5 chunks
+  doc_pharma_use_cases                                       8 chunks
+  doc_retail_call_pitch_script                              11 chunks
+  doc_retail_company_overview                                4 chunks
+  doc_retail_email_templates                                 4 chunks
+  doc_retail_one_pager                                       5 chunks
+  doc_retail_technical_overview                              5 chunks
+  doc_retail_use_cases                                       8 chunks
+
+============================================================
+  VALIDATION RESULTS
+============================================================
+  Status             : [PASSED]
+  Total chunks       : 311
+  Unique chunk IDs   : 311
+  Documents covered  : 50 / 50
+  Validation errors  : 0
+
+============================================================

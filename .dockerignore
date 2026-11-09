@@ -1,0 +1,34 @@
+.git
+.gitignore
+.env
+.venv
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache
+.vscode
+.gemini
+*.log
+architecture.md
+README.md
+grounded_pitch_flagged_ui_screenshot.png
+docker-compose.yml
+
+# Frontend artifacts & dependencies
+frontend/node_modules
+frontend/dist
+node_modules
+dist
+
+# Local outputs & database data
+data/outputs/
+data/econz_metadata.db
+scratch/
+
+# Source PDFs are in GCS now
+RAG_Engine_Batch_*
+RAG_Engine_Email_*
+*-journal
+*-wal
+*-shm

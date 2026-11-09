@@ -1,0 +1,368 @@
+{
+  "description": "Retrieval gold set. A query is a HIT when any of the top-k chunks matches any expectation (document id, and a case-insensitive substring of the section). Phrase queries the way a salesperson would, not with the section's own words. Add a case whenever a real question fails.",
+  "cases": [
+    {
+      "q": "which agent helps with fraud alert investigation in banks",
+      "expect": [
+        {
+          "doc": "doc_ai_genai_use_cases",
+          "section": "Banking Fraud Investigation"
+        }
+      ]
+    },
+    {
+      "q": "can an AI agent explain why a transaction was flagged as fraud",
+      "expect": [
+        {
+          "doc": "doc_ai_genai_use_cases",
+          "section": "Banking Fraud Investigation"
+        }
+      ]
+    },
+    {
+      "q": "how can we find employees with the right skills for a new project",
+      "expect": [
+        {
+          "doc": "doc_ai_genai_use_cases",
+          "section": "Workforce Intelligence"
+        }
+      ]
+    },
+    {
+      "q": "which tool tells us which of our sales reps are behind on follow-ups",
+      "expect": [
+        {
+          "doc": "doc_ai_genai_use_cases",
+          "section": "CRM 360"
+        }
+      ]
+    },
+    {
+      "q": "automate scheduling interviews and sending invites to candidates",
+      "expect": [
+        {
+          "doc": "doc_ai_genai_use_cases",
+          "section": "HR Agent"
+        }
+      ]
+    },
+    {
+      "q": "find duplicate vendors and contracts that auto-renew",
+      "expect": [
+        {
+          "doc": "doc_ai_genai_use_cases",
+          "section": "Procurement Review"
+        }
+      ]
+    },
+    {
+      "q": "summarise a customer's salary and repayment history before underwriting",
+      "expect": [
+        {
+          "doc": "doc_ai_genai_use_cases",
+          "section": "Loan Onboarding Agent"
+        }
+      ]
+    },
+    {
+      "q": "AI that reviews pull requests using the whole repository",
+      "expect": [
+        {
+          "doc": "doc_ai_genai_use_cases",
+          "section": "Codebase Review"
+        }
+      ]
+    },
+    {
+      "q": "what is the contact email and phone for Econz",
+      "expect": [
+        {
+          "doc": "doc_ai_genai_technical_overview",
+          "section": "Contact details"
+        }
+      ]
+    },
+    {
+      "q": "how do we run a pilot with a customer",
+      "expect": [
+        {
+          "doc": "doc_ai_genai_technical_overview",
+          "section": "Pilot approach"
+        }
+      ]
+    },
+    {
+      "q": "which agentic use cases fit a hospital",
+      "expect": [
+        {
+          "doc": "doc_ai_genai_technical_overview",
+          "section": "Industry-to-use-case"
+        }
+      ]
+    },
+    {
+      "q": "reduce false positives in bank fraud detection",
+      "expect": [
+        {
+          "doc": "doc_bfsi_use_cases",
+          "section": "Fraud Detection"
+        }
+      ]
+    },
+    {
+      "q": "help contact centre agents answer faster in banking",
+      "expect": [
+        {
+          "doc": "doc_bfsi_use_cases",
+          "section": "Contact Center"
+        }
+      ]
+    },
+    {
+      "q": "automate KYC document checks for loans",
+      "expect": [
+        {
+          "doc": "doc_bfsi_use_cases",
+          "section": "Document Intelligence"
+        },
+        {
+          "doc": "doc_nbfc_use_cases",
+          "section": "Document Intelligence"
+        }
+      ]
+    },
+    {
+      "q": "lenders with customers who have no credit history",
+      "expect": [
+        {
+          "doc": "doc_nbfc_use_cases",
+          "section": "Alternative Credit Scoring"
+        }
+      ]
+    },
+    {
+      "q": "improve loan recovery for overdue borrowers",
+      "expect": [
+        {
+          "doc": "doc_nbfc_use_cases",
+          "section": "Collections"
+        }
+      ]
+    },
+    {
+      "q": "stop unplanned machine downtime on the shop floor",
+      "expect": [
+        {
+          "doc": "doc_manufacturing_use_cases",
+          "section": "Predictive Maintenance"
+        }
+      ]
+    },
+    {
+      "q": "cameras that catch product defects on the line",
+      "expect": [
+        {
+          "doc": "doc_manufacturing_use_cases",
+          "section": "Computer-Vision"
+        }
+      ]
+    },
+    {
+      "q": "connect sensors and PLC data from our plants to the cloud",
+      "expect": [
+        {
+          "doc": "doc_manufacturing_use_cases",
+          "section": "IoT Data Platform"
+        }
+      ]
+    },
+    {
+      "q": "doctors spending too long writing notes",
+      "expect": [
+        {
+          "doc": "doc_healthcare_use_cases",
+          "section": "Clinical Documentation"
+        }
+      ]
+    },
+    {
+      "q": "keep patient health data secure and compliant in the cloud",
+      "expect": [
+        {
+          "doc": "doc_healthcare_use_cases",
+          "section": "PHI"
+        }
+      ]
+    },
+    {
+      "q": "predict which patients will be readmitted",
+      "expect": [
+        {
+          "doc": "doc_healthcare_use_cases",
+          "section": "Readmission"
+        }
+      ]
+    },
+    {
+      "q": "recommend products to online shoppers",
+      "expect": [
+        {
+          "doc": "doc_retail_use_cases",
+          "section": "Recommendations"
+        }
+      ]
+    },
+    {
+      "q": "avoid stockouts and overstocking in stores",
+      "expect": [
+        {
+          "doc": "doc_retail_use_cases",
+          "section": "Demand Forecasting"
+        }
+      ]
+    },
+    {
+      "q": "adjust prices automatically based on demand and competitors",
+      "expect": [
+        {
+          "doc": "doc_retail_use_cases",
+          "section": "Dynamic Pricing"
+        }
+      ]
+    },
+    {
+      "q": "help support analysts triage tickets automatically",
+      "expect": [
+        {
+          "doc": "doc_it_ites_use_cases",
+          "section": "Ticket Triage"
+        }
+      ]
+    },
+    {
+      "q": "a copilot so new engineers can find answers in runbooks",
+      "expect": [
+        {
+          "doc": "doc_it_ites_use_cases",
+          "section": "Knowledge Copilot"
+        }
+      ]
+    },
+    {
+      "q": "speed up drug safety signal detection",
+      "expect": [
+        {
+          "doc": "doc_pharma_use_cases",
+          "section": "Pharmacovigilance"
+        }
+      ]
+    },
+    {
+      "q": "review regulatory submissions faster",
+      "expect": [
+        {
+          "doc": "doc_pharma_use_cases",
+          "section": "Regulatory Document"
+        }
+      ]
+    },
+    {
+      "q": "add AI copilots and smart search into our SaaS product",
+      "expect": [
+        {
+          "doc": "doc_digital_native_use_cases",
+          "section": "AI-Native Product Features"
+        }
+      ]
+    },
+    {
+      "q": "cut our cloud bill without slowing releases",
+      "expect": [
+        {
+          "doc": "doc_digital_native_use_cases",
+          "section": "FinOps"
+        },
+        {
+          "doc": "doc_it_ites_use_cases",
+          "section": "FinOps"
+        }
+      ]
+    },
+    {
+      "q": "HubSpot deal risk",
+      "expect": [
+        {
+          "doc": "doc_ai_genai_use_cases",
+          "section": "CRM 360"
+        }
+      ]
+    },
+    {
+      "q": "maverick spend",
+      "expect": [
+        {
+          "doc": "doc_ai_genai_use_cases",
+          "section": "Procurement Review"
+        },
+        {
+          "doc": "doc_ai_genai_technical_overview",
+          "section": "Glossary"
+        }
+      ]
+    },
+    {
+      "q": "ISR coaching benchmarks",
+      "expect": [
+        {
+          "doc": "doc_ai_genai_use_cases",
+          "section": "CRM 360"
+        }
+      ]
+    },
+    {
+      "q": "FHIR interoperability",
+      "expect": [
+        {
+          "doc": "doc_healthcare_use_cases",
+          "section": "FHIR"
+        }
+      ]
+    },
+    {
+      "q": "PLC SCADA OT data",
+      "expect": [
+        {
+          "doc": "doc_manufacturing_use_cases",
+          "section": "IoT"
+        }
+      ]
+    },
+    {
+      "q": "pharmacovigilance",
+      "expect": [
+        {
+          "doc": "doc_pharma_use_cases",
+          "section": "Pharmacovigilance"
+        }
+      ]
+    },
+    {
+      "q": "thin-file credit",
+      "expect": [
+        {
+          "doc": "doc_nbfc_use_cases",
+          "section": "Alternative Credit"
+        }
+      ]
+    },
+    {
+      "q": "impossible travel account takeover",
+      "expect": [
+        {
+          "doc": "doc_ai_genai_use_cases",
+          "section": "Banking Fraud Investigation"
+        }
+      ]
+    }
+  ]
+}

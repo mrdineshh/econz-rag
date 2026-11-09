@@ -1,0 +1,129 @@
+{
+  "_comment": "Words users use for each kind of deliverable. Add a word here and every part of the system (rule routing, deliverable classifier, model prompt) understands it. Longer phrases win over shorter ones. Order matters: a more specific kind is listed before a more general one.",
+  "kinds": [
+    {
+      "type": "ONE_PAGER",
+      "canonical": "one-pager",
+      "words": [
+        "one-pager",
+        "one pager",
+        "onepager",
+        "1-pager",
+        "1 pager",
+        "one page",
+        "one-page",
+        "single page",
+        "single-page",
+        "one slide",
+        "one-slide",
+        "single slide",
+        "1 slide",
+        "summary slide",
+        "summary sheet",
+        "keynote",
+        "keynotes",
+        "key note",
+        "key notes",
+        "exec brief",
+        "executive brief",
+        "executive summary sheet",
+        "brief sheet",
+        "one slide deck",
+        "one-slide deck",
+        "single slide deck",
+        "1 slide deck"
+      ]
+    },
+    {
+      "type": "PITCH",
+      "canonical": "sales pitch",
+      "words": [
+        "pitch deck",
+        "pitch-deck",
+        "pitch decks",
+        "sales pitch deck",
+        "call pitch deck",
+        "sales pitch",
+        "call pitch",
+        "pitch script",
+        "call script",
+        "sales script",
+        "talk track",
+        "elevator pitch",
+        "pitch"
+      ]
+    },
+    {
+      "type": "PRESENTATION",
+      "canonical": "presentation",
+      "words": [
+        "presentation",
+        "presentations",
+        "ppt",
+        "ppts",
+        "pptx",
+        "powerpoint",
+        "power point",
+        "power-point",
+        "slide deck",
+        "slide-deck",
+        "slideshow",
+        "slide show",
+        "slides",
+        "slide",
+        "deck",
+        "decks",
+        "google slides",
+        "gslides",
+        "exec deck",
+        "executive deck"
+      ]
+    },
+    {
+      "type": "EMAIL",
+      "canonical": "email",
+      "words": [
+        "email",
+        "emails",
+        "e-mail",
+        "e mail",
+        "mail",
+        "mails",
+        "outreach mail",
+        "outreach email",
+        "cold email",
+        "cold mail",
+        "intro email",
+        "follow-up email",
+        "followup email",
+        "follow up email"
+      ]
+    },
+    {
+      "type": "DOCUMENT",
+      "canonical": "document",
+      "words": [
+        "document",
+        "documents",
+        "doc",
+        "docs",
+        "docx",
+        "word doc",
+        "word document",
+        "report",
+        "reports",
+        "write-up",
+        "writeup",
+        "write up",
+        "whitepaper",
+        "white paper",
+        "proposal",
+        "proposals",
+        "solution brief",
+        "brief document"
+      ]
+    }
+  ],
+  "fuzzy_cutoff": 0.84,
+  "fuzzy_min_length": 5
+}

@@ -1,0 +1,39 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: econz_postgres
+    restart: unless-stopped
+    environment:
+      # Local development only. Override via the environment or a .env file next to this file.
+      POSTGRES_DB: ${POSTGRES_DB:-econz_dev}
+      POSTGRES_USER: ${POSTGRES_USER:-econz_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-econz_pass}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-econz_user} -d $${POSTGRES_DB:-econz_dev}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  qdrant:
+    # Pin QDRANT_VERSION to the server version your qdrant-client supports (e.g. QDRANT_VERSION=v1.15.0)
+    image: qdrant/qdrant:${QDRANT_VERSION:-latest}
+    container_name: econz_qdrant
+    restart: unless-stopped
+    ports:
+      - "6333:6333"   # REST API
+      - "6334:6334"   # gRPC
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/6333' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
+  qdrant_data:

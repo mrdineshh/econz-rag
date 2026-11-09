@@ -1,0 +1,38 @@
+========================================================================
+  ECONZ RAG PIPELINE — PHASE 3: POSTGRESQL PERSISTENCE REPORT
+========================================================================
+Generated At          : 2026-10-22T05:13:01.498972+00:00
+Input Manifest        : C:\Users\GCP Intern 1\RAG-LLM\artifacts\ingestion\chunk_manifest.json
+Manifest Generated At : 2026-10-22T05:11:28.850210+00:00
+Execution Status      : SUCCESS
+Validation Passed     : True
+Dry Run Mode          : False
+------------------------------------------------------------------------
+RECORD RECONCILIATION SUMMARY:
+------------------------------------------------------------------------
+  Documents Total     : 50
+    - Inserted        : 2
+    - Updated         : 0
+    - Skipped         : 48
+    - Failed          : 0
+
+  Sections Total      : 311
+    - Inserted        : 14
+    - Updated         : 0
+    - Skipped         : 297
+    - Failed          : 0
+
+  Chunks Total        : 311
+    - Inserted        : 14
+    - Updated         : 0
+    - Skipped         : 297
+    - Failed          : 0
+------------------------------------------------------------------------
+SCHEMA STRUCTURE & RELATIONSHIPS:
+  [documents] -> [document_sections] -> [chunks]
+  Foreign Keys & Constraints Active: YES
+  Lineage (source_uri, content_hash, chunk_content_hash): PRESERVED
+  Canonical Terminology (industry, doc_type, audience, tags): PRESERVED
+------------------------------------------------------------------------
+VALIDATION: ALL 48 DOCUMENTS AND 297 CHUNKS FULLY RECONCILED (0 ERRORS)
+========================================================================

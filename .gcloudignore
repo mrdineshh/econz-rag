@@ -1,0 +1,27 @@
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+*.pptx
+*.log
+.git/
+# Exclude frontend build artifacts and node_modules (Docker multi-stage builds from source)
+frontend/node_modules/
+frontend/dist/
+# Exclude test files and scratch scripts
+tests/
+scratch/
+.agents/
+notebooks/
+*-journal
+*-wal
+*-shm
+# Lock file held open by a running local server; Qdrant recreates it
+data/qdrant_db/.lock
+data/qdrant_db/**/.lock

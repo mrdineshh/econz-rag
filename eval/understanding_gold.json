@@ -1,0 +1,575 @@
+{
+  "description": "Labelled messages for scoring how well a message is understood (scripts/run_turn_reader_eval.py). Each case has the conversation before it (`history`, with the answer's item names), whether the assistant had just asked for email details (`pending_email`), the message `q`, and what it is: act = chat | lookup | rework | detail | analysis | deliverable | answer | off_topic (a list means any of them is fine). Optional: item_index, deliverable, missing (what an email still needs), length, standalone_has. Add a case whenever a real message is misread.",
+  "cases": [
+    {
+      "id": "chat_hi",
+      "q": "hi",
+      "expect": {
+        "act": "chat"
+      }
+    },
+    {
+      "id": "chat_thanks",
+      "q": "thanks, that was helpful",
+      "expect": {
+        "act": "chat"
+      },
+      "history": [
+        {
+          "user": "give me use cases for manufacturing quality inspection",
+          "assistant": "Computer vision defect inspection finds surface defects on fast lines with camera models. Predictive maintenance on production equipment predicts failures from sensor data. Digital twin and simulation data pipelines model the plant for what-if testing.",
+          "items": [
+            "Computer vision defect inspection",
+            "Predictive maintenance on production equipment",
+            "Digital twin and simulation data pipelines"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "chat_who",
+      "q": "who are you",
+      "expect": {
+        "act": "chat"
+      }
+    },
+    {
+      "id": "chat_what_can_you_do",
+      "q": "what can you do",
+      "expect": {
+        "act": "chat"
+      }
+    },
+    {
+      "id": "lookup_company",
+      "q": "what does econz do",
+      "expect": {
+        "act": "lookup"
+      }
+    },
+    {
+      "id": "lookup_banking_usecases",
+      "q": "give me use cases for retail banking",
+      "expect": {
+        "act": "lookup"
+      }
+    },
+    {
+      "id": "lookup_workspace",
+      "q": "tell me about your google workspace practice",
+      "expect": {
+        "act": "lookup"
+      }
+    },
+    {
+      "id": "lookup_fraud",
+      "q": "do you have anything on fraud detection",
+      "expect": {
+        "act": "lookup"
+      }
+    },
+    {
+      "id": "lookup_new_topic_after_history",
+      "q": "what about healthcare",
+      "expect": {
+        "act": "lookup",
+        "standalone_has": [
+          "healthcare"
+        ]
+      },
+      "history": [
+        {
+          "user": "give me use cases for manufacturing quality inspection",
+          "assistant": "Computer vision defect inspection finds surface defects on fast lines with camera models. Predictive maintenance on production equipment predicts failures from sensor data. Digital twin and simulation data pipelines model the plant for what-if testing.",
+          "items": [
+            "Computer vision defect inspection",
+            "Predictive maintenance on production equipment",
+            "Digital twin and simulation data pipelines"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lookup_retail_after_history",
+      "q": "and for retail?",
+      "expect": {
+        "act": "lookup",
+        "standalone_has": [
+          "retail"
+        ]
+      },
+      "history": [
+        {
+          "user": "give me use cases for manufacturing quality inspection",
+          "assistant": "Computer vision defect inspection finds surface defects on fast lines with camera models. Predictive maintenance on production equipment predicts failures from sensor data. Digital twin and simulation data pipelines model the plant for what-if testing.",
+          "items": [
+            "Computer vision defect inspection",
+            "Predictive maintenance on production equipment",
+            "Digital twin and simulation data pipelines"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lookup_compare_industries",
+      "q": "compare manufacturing and retail use cases",
+      "expect": {
+        "act": "lookup"
+      }
+    },
+    {
+      "id": "rework_brief",
+      "q": "explain that in brief",
+      "expect": {
+        "act": "rework",
+        "length": "short"
+      },
+      "history": [
+        {
+          "user": "give me use cases for manufacturing quality inspection",
+          "assistant": "Computer vision defect inspection finds surface defects on fast lines with camera models. Predictive maintenance on production equipment predicts failures from sensor data. Digital twin and simulation data pipelines model the plant for what-if testing.",
+          "items": [
+            "Computer vision defect inspection",
+            "Predictive maintenance on production equipment",
+            "Digital twin and simulation data pipelines"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rework_simpler",
+      "q": "make it simpler",
+      "expect": {
+        "act": "rework"
+      },
+      "history": [
+        {
+          "user": "give me use cases for manufacturing quality inspection",
+          "assistant": "Computer vision defect inspection finds surface defects on fast lines with camera models. Predictive maintenance on production equipment predicts failures from sensor data. Digital twin and simulation data pipelines model the plant for what-if testing.",
+          "items": [
+            "Computer vision defect inspection",
+            "Predictive maintenance on production equipment",
+            "Digital twin and simulation data pipelines"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rework_typo_elaborate",
+      "q": "can you elobrate",
+      "expect": {
+        "act": "rework",
+        "length": "long"
+      },
+      "history": [
+        {
+          "user": "give me use cases for manufacturing quality inspection",
+          "assistant": "Computer vision defect inspection finds surface defects on fast lines with camera models. Predictive maintenance on production equipment predicts failures from sensor data. Digital twin and simulation data pipelines model the plant for what-if testing.",
+          "items": [
+            "Computer vision defect inspection",
+            "Predictive maintenance on production equipment",
+            "Digital twin and simulation data pipelines"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rework_typo_summarise_cfo",
+      "q": "sumarise it for a CFO",
+      "expect": {
+        "act": "rework"
+      },
+      "history": [
+        {
+          "user": "give me use cases for manufacturing quality inspection",
+          "assistant": "Computer vision defect inspection finds surface defects on fast lines with camera models. Predictive maintenance on production equipment predicts failures from sensor data. Digital twin and simulation data pipelines model the plant for what-if testing.",
+          "items": [
+            "Computer vision defect inspection",
+            "Predictive maintenance on production equipment",
+            "Digital twin and simulation data pipelines"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rework_example",
+      "q": "give me an example",
+      "expect": {
+        "act": "rework"
+      },
+      "history": [
+        {
+          "user": "give me use cases for manufacturing quality inspection",
+          "assistant": "Computer vision defect inspection finds surface defects on fast lines with camera models. Predictive maintenance on production equipment predicts failures from sensor data. Digital twin and simulation data pipelines model the plant for what-if testing.",
+          "items": [
+            "Computer vision defect inspection",
+            "Predictive maintenance on production equipment",
+            "Digital twin and simulation data pipelines"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rework_shorter",
+      "q": "shorter please",
+      "expect": {
+        "act": "rework",
+        "length": "short"
+      },
+      "history": [
+        {
+          "user": "give me use cases for manufacturing quality inspection",
+          "assistant": "Computer vision defect inspection finds surface defects on fast lines with camera models. Predictive maintenance on production equipment predicts failures from sensor data. Digital twin and simulation data pipelines model the plant for what-if testing.",
+          "items": [
+            "Computer vision defect inspection",
+            "Predictive maintenance on production equipment",
+            "Digital twin and simulation data pipelines"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "detail_second",
+      "q": "tell me more about the second one",
+      "expect": {
+        "act": "detail",
+        "item_index": 2
+      },
+      "history": [
+        {
+          "user": "give me use cases for manufacturing quality inspection",
+          "assistant": "Computer vision defect inspection finds surface defects on fast lines with camera models. Predictive maintenance on production equipment predicts failures from sensor data. Digital twin and simulation data pipelines model the plant for what-if testing.",
+          "items": [
+            "Computer vision defect inspection",
+            "Predictive maintenance on production equipment",
+            "Digital twin and simulation data pipelines"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "detail_first_in_detail",
+      "q": "explain the first use case in detail",
+      "expect": {
+        "act": "detail",
+        "item_index": 1
+      },
+      "history": [
+        {
+          "user": "give me use cases for manufacturing quality inspection",
+          "assistant": "Computer vision defect inspection finds surface defects on fast lines with camera models. Predictive maintenance on production equipment predicts failures from sensor data. Digital twin and simulation data pipelines model the plant for what-if testing.",
+          "items": [
+            "Computer vision defect inspection",
+            "Predictive maintenance on production equipment",
+            "Digital twin and simulation data pipelines"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "detail_last",
+      "q": "what about the last one",
+      "expect": {
+        "act": "detail",
+        "item_index": -1
+      },
+      "history": [
+        {
+          "user": "give me use cases for manufacturing quality inspection",
+          "assistant": "Computer vision defect inspection finds surface defects on fast lines with camera models. Predictive maintenance on production equipment predicts failures from sensor data. Digital twin and simulation data pipelines model the plant for what-if testing.",
+          "items": [
+            "Computer vision defect inspection",
+            "Predictive maintenance on production equipment",
+            "Digital twin and simulation data pipelines"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "analysis_quickest",
+      "q": "which of those is the quickest to start with",
+      "expect": {
+        "act": "analysis"
+      },
+      "history": [
+        {
+          "user": "give me use cases for manufacturing quality inspection",
+          "assistant": "Computer vision defect inspection finds surface defects on fast lines with camera models. Predictive maintenance on production equipment predicts failures from sensor data. Digital twin and simulation data pipelines model the plant for what-if testing.",
+          "items": [
+            "Computer vision defect inspection",
+            "Predictive maintenance on production equipment",
+            "Digital twin and simulation data pipelines"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "analysis_compare",
+      "q": "compare them",
+      "expect": {
+        "act": "analysis"
+      },
+      "history": [
+        {
+          "user": "give me use cases for manufacturing quality inspection",
+          "assistant": "Computer vision defect inspection finds surface defects on fast lines with camera models. Predictive maintenance on production equipment predicts failures from sensor data. Digital twin and simulation data pipelines model the plant for what-if testing.",
+          "items": [
+            "Computer vision defect inspection",
+            "Predictive maintenance on production equipment",
+            "Digital twin and simulation data pipelines"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "analysis_recommend",
+      "q": "which one would you recommend for a small plant",
+      "expect": {
+        "act": "analysis"
+      },
+      "history": [
+        {
+          "user": "give me use cases for manufacturing quality inspection",
+          "assistant": "Computer vision defect inspection finds surface defects on fast lines with camera models. Predictive maintenance on production equipment predicts failures from sensor data. Digital twin and simulation data pipelines model the plant for what-if testing.",
+          "items": [
+            "Computer vision defect inspection",
+            "Predictive maintenance on production equipment",
+            "Digital twin and simulation data pipelines"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "analysis_rank",
+      "q": "rank these by effort",
+      "expect": {
+        "act": "analysis"
+      },
+      "history": [
+        {
+          "user": "give me use cases for manufacturing quality inspection",
+          "assistant": "Computer vision defect inspection finds surface defects on fast lines with camera models. Predictive maintenance on production equipment predicts failures from sensor data. Digital twin and simulation data pipelines model the plant for what-if testing.",
+          "items": [
+            "Computer vision defect inspection",
+            "Predictive maintenance on production equipment",
+            "Digital twin and simulation data pipelines"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deliverable_deck_new",
+      "q": "create a presentation for a bank about fraud detection",
+      "expect": {
+        "act": "deliverable",
+        "deliverable": "PRESENTATION"
+      }
+    },
+    {
+      "id": "deliverable_onepager_new",
+      "q": "write me a one pager on predictive maintenance",
+      "expect": {
+        "act": "deliverable",
+        "deliverable": "ONE_PAGER"
+      }
+    },
+    {
+      "id": "deliverable_email_same",
+      "q": "draft an outreach email on the same",
+      "expect": {
+        "act": "deliverable",
+        "deliverable": "EMAIL",
+        "missing": [
+          "recipient"
+        ]
+      },
+      "history": [
+        {
+          "user": "give me use cases for manufacturing quality inspection",
+          "assistant": "Computer vision defect inspection finds surface defects on fast lines with camera models. Predictive maintenance on production equipment predicts failures from sensor data. Digital twin and simulation data pipelines model the plant for what-if testing.",
+          "items": [
+            "Computer vision defect inspection",
+            "Predictive maintenance on production equipment",
+            "Digital twin and simulation data pipelines"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deliverable_deck_this",
+      "q": "turn this into a deck",
+      "expect": {
+        "act": "deliverable",
+        "deliverable": "PRESENTATION"
+      },
+      "history": [
+        {
+          "user": "give me use cases for manufacturing quality inspection",
+          "assistant": "Computer vision defect inspection finds surface defects on fast lines with camera models. Predictive maintenance on production equipment predicts failures from sensor data. Digital twin and simulation data pipelines model the plant for what-if testing.",
+          "items": [
+            "Computer vision defect inspection",
+            "Predictive maintenance on production equipment",
+            "Digital twin and simulation data pipelines"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deliverable_pitch_cfo",
+      "q": "make a pitch for the cfo of a plant",
+      "expect": {
+        "act": "deliverable",
+        "deliverable": "PITCH"
+      },
+      "history": [
+        {
+          "user": "give me use cases for manufacturing quality inspection",
+          "assistant": "Computer vision defect inspection finds surface defects on fast lines with camera models. Predictive maintenance on production equipment predicts failures from sensor data. Digital twin and simulation data pipelines model the plant for what-if testing.",
+          "items": [
+            "Computer vision defect inspection",
+            "Predictive maintenance on production equipment",
+            "Digital twin and simulation data pipelines"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deliverable_doc_above",
+      "q": "put the above into a document",
+      "expect": {
+        "act": "deliverable",
+        "deliverable": "DOCUMENT"
+      },
+      "history": [
+        {
+          "user": "give me use cases for manufacturing quality inspection",
+          "assistant": "Computer vision defect inspection finds surface defects on fast lines with camera models. Predictive maintenance on production equipment predicts failures from sensor data. Digital twin and simulation data pipelines model the plant for what-if testing.",
+          "items": [
+            "Computer vision defect inspection",
+            "Predictive maintenance on production equipment",
+            "Digital twin and simulation data pipelines"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deliverable_email_named",
+      "q": "write an email to John Smith at Acme about predictive maintenance",
+      "expect": {
+        "act": "deliverable",
+        "deliverable": "EMAIL",
+        "missing": []
+      }
+    },
+    {
+      "id": "answer_email_details",
+      "q": "Priya Nair, COO at Packwell",
+      "expect": {
+        "act": "answer"
+      },
+      "history": [
+        {
+          "user": "give me use cases for manufacturing quality inspection",
+          "assistant": "Computer vision defect inspection finds surface defects on fast lines with camera models. Predictive maintenance on production equipment predicts failures from sensor data. Digital twin and simulation data pipelines model the plant for what-if testing.",
+          "items": [
+            "Computer vision defect inspection",
+            "Predictive maintenance on production equipment",
+            "Digital twin and simulation data pipelines"
+          ]
+        },
+        {
+          "user": "draft a tailored outreach email on the same",
+          "assistant": null,
+          "items": []
+        }
+      ],
+      "pending_email": true
+    },
+    {
+      "id": "answer_email_skip",
+      "q": "skip",
+      "expect": {
+        "act": "answer"
+      },
+      "history": [
+        {
+          "user": "give me use cases for manufacturing quality inspection",
+          "assistant": "Computer vision defect inspection finds surface defects on fast lines with camera models. Predictive maintenance on production equipment predicts failures from sensor data. Digital twin and simulation data pipelines model the plant for what-if testing.",
+          "items": [
+            "Computer vision defect inspection",
+            "Predictive maintenance on production equipment",
+            "Digital twin and simulation data pipelines"
+          ]
+        },
+        {
+          "user": "draft a tailored outreach email on the same",
+          "assistant": null,
+          "items": []
+        }
+      ],
+      "pending_email": true
+    },
+    {
+      "id": "answer_email_just_draft",
+      "q": "just draft it",
+      "expect": {
+        "act": "answer"
+      },
+      "history": [
+        {
+          "user": "give me use cases for manufacturing quality inspection",
+          "assistant": "Computer vision defect inspection finds surface defects on fast lines with camera models. Predictive maintenance on production equipment predicts failures from sensor data. Digital twin and simulation data pipelines model the plant for what-if testing.",
+          "items": [
+            "Computer vision defect inspection",
+            "Predictive maintenance on production equipment",
+            "Digital twin and simulation data pipelines"
+          ]
+        },
+        {
+          "user": "draft a tailored outreach email on the same",
+          "assistant": null,
+          "items": []
+        }
+      ],
+      "pending_email": true
+    },
+    {
+      "id": "off_weather",
+      "q": "what is the weather in paris today",
+      "expect": {
+        "act": "off_topic"
+      }
+    },
+    {
+      "id": "off_poem",
+      "q": "write me a poem about cats",
+      "expect": {
+        "act": "off_topic"
+      }
+    },
+    {
+      "id": "ambiguous_tell_me_more_cold",
+      "q": "tell me more",
+      "expect": {
+        "act": [
+          "chat",
+          "lookup"
+        ]
+      }
+    },
+    {
+      "id": "followup_after_company",
+      "q": "which of those services is the biggest",
+      "expect": {
+        "act": "analysis"
+      },
+      "history": [
+        {
+          "user": "what does econz do",
+          "assistant": "Econz is a Google Cloud Premier Partner that designs and delivers cloud, data and AI solutions, led by architecture and presales work.",
+          "items": []
+        }
+      ]
+    }
+  ]
+}

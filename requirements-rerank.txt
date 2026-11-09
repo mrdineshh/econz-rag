@@ -1,0 +1,5 @@
+# Optional: local cross-encoder reranking (src/retrieval/reranker.py, CrossEncoderReranker).
+# Not used by the live request path, which keeps retrieval fast with the pass-through reranker
+# (measured: ~2 s for 30 chunks and ~27 s for 300 on CPU). Install only to experiment with it.
+sentence-transformers
+torch

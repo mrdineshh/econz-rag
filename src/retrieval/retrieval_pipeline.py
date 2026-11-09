@@ -1,0 +1,614 @@
+﻿"""
+src/retrieval/retrieval_pipeline.py
+
+Phase 5: Deterministic Retrieval Pipeline
+
+Executes the end-to-end evidence retrieval flow:
+Query → Query Embedding → Qdrant Search + Filters → Deduplication → PostgreSQL Hydration → Reranking → Deterministic Ordering → Evidence Package
+"""
+
+from dataclasses import asdict, dataclass, field
+import time
+from typing import Any, Callable, Dict, List, Optional
+
+from qdrant_client import QdrantClient
+
+from src.ingestion.qdrant_indexer import get_qdrant_client, get_shared_qdrant_client
+from src.retrieval.postgres_retriever import hydrate_chunks_from_postgres
+from src.retrieval.qdrant_retriever import search_qdrant
+from src.retrieval.query_embedder import embed_query_text, embed_query_texts
+from src.retrieval.reranker import BaseReranker, PassThroughReranker, default_reranker, get_reranker
+from src.utils.db import get_db_connection
+
+
+def _fuse_with_keywords(
+    conn: Any,
+    query: str,
+    candidates: List[Dict[str, Any]],
+    eff_filters: Optional[Dict[str, Any]],
+    top_k: int,
+) -> Dict[str, float]:
+    """
+    Add keyword-search hits to the vector candidates (in place) and return a fused score per chunk id.
+    Never raises: if the keyword side is unavailable the vector results stand alone.
+    """
+    try:
+        from src.retrieval.lexical import lexical_search, reciprocal_rank_fusion
+        from src.retrieval.qdrant_retriever import INDUSTRY_SYNONYMS
+
+        industry = (eff_filters or {}).get("industry")
+        synonyms = INDUSTRY_SYNONYMS.get(industry, [str(industry)]) if industry else None
+        doc_type = (eff_filters or {}).get("doc_type")
+        import os
+        lex_depth = int(os.environ.get("LEX_DEPTH", "30"))
+        lex = lexical_search(conn, query, top_k=lex_depth, industry_synonyms=synonyms, doc_type=doc_type)
+        if not lex:
+            return {}
+        dense_ranked = [c["chunk_id"] for c in sorted(candidates, key=lambda c: -float(c.get("qdrant_score", 0.0)))]
+        lex_ranked = [cid for cid, _ in lex]
+        fused = reciprocal_rank_fusion([dense_ranked, lex_ranked], weights=[1.0, float(os.environ.get("LEX_WEIGHT", "0.3"))])
+        known = {c["chunk_id"] for c in candidates}
+        floor = min((float(c.get("qdrant_score", 0.0)) for c in candidates), default=0.0)
+        for cid in lex_ranked:
+            if cid not in known:
+                # found by keywords only: carry the weakest vector score so score thresholds treat it like the tail
+                candidates.append({"chunk_id": cid, "qdrant_score": floor, "point_id": None})
+        return fused
+    except Exception as exc:
+        print(f"[retrieval] keyword fusion skipped ({type(exc).__name__}: {exc})")
+        return {}
+
+
+@dataclass
+class EvidenceItem:
+    """
+    Individual evidence item retrieved and hydrated from PostgreSQL.
+    Contains complete lineage and both similarity and reranker scores.
+    """
+    chunk_id: str
+    document_id: str
+    content: str
+    industry: str
+    doc_type: str
+    chunk_type: str
+    document_title: str
+    section: str
+    section_heading_original: str
+    source_uri: str
+    source_relative_path: str
+    content_hash: str
+    chunk_content_hash: str
+    qdrant_score: float
+    rerank_score: Optional[float]
+    retrieval_score: float
+    retrieval_rank: int
+    is_hydrated: bool = True
+    parent_section: Optional[str] = None
+    section_order: Optional[int] = None
+    primary_audience: Optional[str] = None
+    tags: List[str] = field(default_factory=list)
+    source_start_line: Optional[int] = None
+    source_end_line: Optional[int] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class EvidencePackage:
+    """
+    Complete evidence package returned to callers with telemetry and full lineage.
+    """
+    query: str
+    filters: Optional[Dict[str, Any]]
+    top_k: int
+    top_n: int
+    items: List[EvidenceItem]
+    candidate_count: int
+    deduplicated_count: int
+    hydrated_count: int
+    mismatched_chunk_ids: List[str]
+    final_count: int
+    retrieval_latency_ms: float
+    reranking_latency_ms: float
+    total_latency_ms: float
+    source_chunk_ids: List[str]
+
+    def to_dict(self) -> Dict[str, Any]:
+        d = asdict(self)
+        d["items"] = [item.to_dict() for item in self.items]
+        return d
+
+
+def retrieve_evidence(
+    query: str,
+    filters: Optional[Dict[str, Any]] = None,
+    top_k: int = 20,
+    top_n: int = 10,
+    reranker: Optional[BaseReranker] = None,
+    conn: Optional[Any] = None,
+    qdrant_client: Optional[QdrantClient] = None,
+    collection_name: Optional[str] = None,
+    embedder_fn: Optional[Callable[[str], List[float]]] = None,
+    retrieval_mode: str = "SEMANTIC",
+    completeness_required: bool = False,
+    plan: Optional[Any] = None,
+) -> EvidencePackage:
+    """
+    Executes deterministic evidence retrieval.
+
+    Flow:
+      1. Query validation & mode determination (SEMANTIC vs FILTERED_LIST)
+      2. If FILTERED_LIST: scroll all chunks for structured filter without arbitrary top_n cutoff
+      3. If SEMANTIC: Qdrant semantic search with structured AND filters
+      4. Deduplication by chunk_id (preserving highest Qdrant score)
+      5. PostgreSQL authoritative content and metadata hydration
+      6. Filtering unhydrated mismatches
+      7. Model-agnostic reranking on PostgreSQL content
+      8. Deterministic tie-breaking sort & grouping
+      9. Evidence package assembly with complete lineage
+    """
+    start_total = time.perf_counter()
+
+    if not query or not query.strip():
+        raise ValueError("Query string cannot be empty.")
+
+    active_reranker = reranker or default_reranker()
+
+    # Determine effective mode and filters from plan if provided
+    eff_mode = retrieval_mode
+    eff_completeness = completeness_required
+    eff_filters = dict(filters) if filters else {}
+
+    if plan is not None:
+        if getattr(plan, "retrieval_mode", None) == "FILTERED_LIST" or getattr(plan, "completeness_required", False):
+            eff_mode = "FILTERED_LIST"
+            eff_completeness = True
+        if getattr(plan, "structured_filters", None) and not eff_filters:
+            eff_filters = dict(plan.structured_filters)
+
+    close_conn = False
+    use_hybrid = False
+    if conn is None:
+        conn = get_db_connection()
+        close_conn = True
+        from src.config import cfg as _cfg
+        use_hybrid = _cfg.HYBRID_SEARCH       # injected connections (tests) keep pure vector behaviour
+    fusion: Dict[str, float] = {}
+
+    close_qdrant = False   # the shared client is never closed per request
+    if qdrant_client is None:
+        qdrant_client = get_shared_qdrant_client()
+
+    try:
+        t0 = time.perf_counter()
+        candidates: List[Dict[str, Any]] = []
+
+        # ── Step 1 & 2: Candidate Retrieval (FILTERED_LIST vs SEMANTIC) ────────
+        if eff_mode == "FILTERED_LIST" and eff_filters:
+            from src.retrieval.qdrant_retriever import scroll_qdrant_by_metadata
+            candidates = scroll_qdrant_by_metadata(
+                filters=eff_filters,
+                limit=300,
+                collection_name=collection_name,
+                client=qdrant_client,
+            )
+            # If scroll yielded candidates, compute similarity against query for tie-breaking
+            if candidates:
+                qvec = embedder_fn(query.strip()) if embedder_fn else embed_query_text(query.strip())
+                # Assign initial scores
+                for c in candidates:
+                    c["qdrant_score"] = 1.0
+            else:
+                # Fallback to semantic search with filter
+                qvec = embedder_fn(query.strip()) if embedder_fn else embed_query_text(query.strip())
+                candidates = search_qdrant(
+                    query_vector=qvec,
+                    top_k=max(top_k, 50),
+                    filters=eff_filters,
+                    collection_name=collection_name,
+                    client=qdrant_client,
+                )
+        else:
+            qvec = embedder_fn(query.strip()) if embedder_fn else embed_query_text(query.strip())
+            candidates = search_qdrant(
+                query_vector=qvec,
+                top_k=top_k,
+                filters=eff_filters if eff_filters else None,
+                collection_name=collection_name,
+                client=qdrant_client,
+            )
+            if use_hybrid:
+                fusion = _fuse_with_keywords(conn, query, candidates, eff_filters, top_k)
+
+        t_retrieval = (time.perf_counter() - t0) * 1000.0
+        candidate_count = len(candidates)
+
+        if not candidates:
+            total_latency = (time.perf_counter() - start_total) * 1000.0
+            return EvidencePackage(
+                query=query,
+                filters=eff_filters if eff_filters else None,
+                top_k=top_k,
+                top_n=top_n,
+                items=[],
+                candidate_count=0,
+                deduplicated_count=0,
+                hydrated_count=0,
+                mismatched_chunk_ids=[],
+                final_count=0,
+                retrieval_latency_ms=round(t_retrieval, 2),
+                reranking_latency_ms=0.0,
+                total_latency_ms=round(total_latency, 2),
+                source_chunk_ids=[],
+            )
+
+        # ── Step 3: Deduplication by chunk_id ──────────────────────────────────
+        best_candidate_map: Dict[str, Dict[str, Any]] = {}
+        for c in candidates:
+            cid = c["chunk_id"]
+            if cid not in best_candidate_map:
+                best_candidate_map[cid] = c
+            else:
+                if c["qdrant_score"] > best_candidate_map[cid]["qdrant_score"]:
+                    best_candidate_map[cid] = c
+
+        deduped_candidates = list(best_candidate_map.values())
+        deduplicated_count = len(deduped_candidates)
+
+        # ── Step 4: PostgreSQL Authoritative Hydration ────────────────────────
+        chunk_ids_to_fetch = [c["chunk_id"] for c in deduped_candidates]
+        hydrated_map = hydrate_chunks_from_postgres(conn, chunk_ids_to_fetch)
+
+        # ── Step 5: Merge and Validate Hydration ──────────────────────────────
+        mismatched_ids: List[str] = []
+        valid_items: List[Dict[str, Any]] = []
+
+        for cand in deduped_candidates:
+            cid = cand["chunk_id"]
+            if cid in hydrated_map:
+                pg_data = hydrated_map[cid]
+                # Enforce structured scope on hydrated items if filter specified
+                if eff_filters and "industry" in eff_filters:
+                    target_ind = eff_filters["industry"]
+                    from src.retrieval.qdrant_retriever import INDUSTRY_SYNONYMS
+                    valid_synonyms = [v.lower() for v in INDUSTRY_SYNONYMS.get(target_ind, [str(target_ind)])]
+                    if pg_data.get("industry", "").lower() not in valid_synonyms:
+                        mismatched_ids.append(cid)
+                        continue
+                merged = {
+                    **pg_data,
+                    "qdrant_score": cand["qdrant_score"],
+                    "point_id": cand.get("point_id"),
+                    "rerank_score": None,
+                    "fusion_score": fusion.get(cid),
+                }
+                valid_items.append(merged)
+            else:
+                mismatched_ids.append(cid)
+
+        hydrated_count = len(valid_items)
+
+        # ── Step 6: Reranking on Authoritative Content ────────────────────────
+        t1 = time.perf_counter()
+        if valid_items:
+            reranked_items = active_reranker.rerank(query, valid_items, top_n=None)
+        else:
+            reranked_items = []
+        t_rerank = (time.perf_counter() - t1) * 1000.0
+
+        # ── Step 7: Deterministic Ordering & Representative Selection ─────────
+        def sort_key(item: Dict[str, Any]):
+            r_score = item.get("rerank_score")
+            has_rerank = r_score is not None
+            r_val = -float(r_score) if has_rerank else float("-inf")
+            q_val = -float(item.get("qdrant_score", 0.0))
+            cid = str(item.get("chunk_id", ""))
+            return (0 if has_rerank else 1, r_val, q_val, cid)
+
+        sorted_items = sorted(reranked_items, key=sort_key)
+
+        if eff_mode == "FILTERED_LIST" or eff_completeness:
+            # Group by document_id to select representative chunks per document
+            from collections import OrderedDict
+            doc_groups: Dict[str, List[Dict[str, Any]]] = OrderedDict()
+            for it in sorted_items:
+                did = it.get("document_id") or it.get("chunk_id")
+                doc_groups.setdefault(did, []).append(it)
+
+            # A use-case library holds one chunk PER use case, so every one of them is kept (capping it
+            # at 2 chunks listed only 2 of a document's use cases). Other documents (pitch scripts,
+            # emails, overviews) contribute up to 2 representative chunks each.
+            _USE_CASE_CHUNKS = {"use_case", "use-case", "usecase"}
+            final_slice: List[Dict[str, Any]] = []
+            for did, doc_chunks in doc_groups.items():
+                cases = [c for c in doc_chunks if str(c.get("chunk_type", "")).lower() in _USE_CASE_CHUNKS]
+                others = [c for c in doc_chunks if c not in cases]
+                final_slice.extend(cases if cases else doc_chunks[:2])
+                if cases:
+                    final_slice.extend(others[:1])
+        else:
+            final_slice = sorted_items[:top_n]
+
+        # ── Step 8: Package Evidence Items ────────────────────────────────────
+        evidence_items: List[EvidenceItem] = []
+        for rank_idx, item in enumerate(final_slice, start=1):
+            r_score = item.get("rerank_score")
+            eff_score = float(r_score) if r_score is not None else float(item.get("qdrant_score", 0.0))
+
+            evidence_items.append(
+                EvidenceItem(
+                    chunk_id=item["chunk_id"],
+                    document_id=item["document_id"],
+                    content=item["content"],
+                    industry=item.get("industry", "General"),
+                    doc_type=item.get("doc_type", "use_case"),
+                    chunk_type=item.get("chunk_type", "body"),
+                    document_title=item.get("document_title", item["document_id"]),
+                    section=item.get("section", ""),
+                    section_heading_original=item.get("section_heading_original", ""),
+                    source_uri=item.get("source_uri", ""),
+                    source_relative_path=item.get("source_relative_path", ""),
+                    content_hash=item.get("content_hash", ""),
+                    chunk_content_hash=item.get("chunk_content_hash", ""),
+                    qdrant_score=round(float(item["qdrant_score"]), 6),
+                    rerank_score=round(float(r_score), 6) if r_score is not None else None,
+                    retrieval_score=round(eff_score, 6),
+                    retrieval_rank=rank_idx,
+                    is_hydrated=True,
+                    parent_section=item.get("parent_section"),
+                    section_order=item.get("section_order"),
+                    primary_audience=item.get("primary_audience"),
+                    tags=item.get("tags") or [],
+                    source_start_line=item.get("source_start_line"),
+                    source_end_line=item.get("source_end_line"),
+                )
+            )
+
+        total_latency = (time.perf_counter() - start_total) * 1000.0
+
+        return EvidencePackage(
+            query=query,
+            filters=filters,
+            top_k=top_k,
+            top_n=top_n,
+            items=evidence_items,
+            candidate_count=candidate_count,
+            deduplicated_count=deduplicated_count,
+            hydrated_count=hydrated_count,
+            mismatched_chunk_ids=mismatched_ids,
+            final_count=len(evidence_items),
+            retrieval_latency_ms=round(t_retrieval, 2),
+            reranking_latency_ms=round(t_rerank, 2),
+            total_latency_ms=round(total_latency, 2),
+            source_chunk_ids=[item.chunk_id for item in evidence_items],
+        )
+
+    finally:
+        if close_conn and conn:
+            conn.close()
+        if close_qdrant and qdrant_client:
+            qdrant_client.close()
+
+
+def retrieve_evidence_multi_query(
+    queries: List[str],
+    filters: Optional[Dict[str, Any]] = None,
+    top_k: int = 30,
+    top_n: int = 10,
+    reranker: Optional[BaseReranker] = None,
+    conn: Optional[Any] = None,
+    qdrant_client: Optional[QdrantClient] = None,
+    collection_name: Optional[str] = None,
+    embedder_fn: Optional[Callable[[str], List[float]]] = None,
+    retrieval_mode: str = "SEMANTIC",
+    completeness_required: bool = False,
+    plan: Optional[Any] = None,
+) -> EvidencePackage:
+    """
+    Multi-query retrieval: runs Qdrant search for each query in `queries`,
+    merges candidate lists (dedup by chunk_id keeping highest Qdrant score),
+    then performs a single PostgreSQL hydration + reranking + packaging pass.
+
+    Used for SEMANTIC / COMPARISON / SYNTHESIS intents where the RetrievalPlan
+    provides 2-4 sub-queries to widen semantic recall.
+
+    For FILTERED_LIST mode (completeness), falls through to single-query
+    retrieve_evidence since scroll already handles completeness.
+    """
+    if not queries:
+        raise ValueError("At least one query must be provided.")
+
+    # FILTERED_LIST / completeness: scroll handles it — no multi-query needed
+    if retrieval_mode == "FILTERED_LIST" or completeness_required:
+        return retrieve_evidence(
+            query=queries[0],
+            filters=filters,
+            top_k=top_k,
+            top_n=top_n,
+            reranker=reranker,
+            conn=conn,
+            qdrant_client=qdrant_client,
+            collection_name=collection_name,
+            embedder_fn=embedder_fn,
+            retrieval_mode=retrieval_mode,
+            completeness_required=completeness_required,
+            plan=plan,
+        )
+
+    import time as _time
+    start_total = _time.perf_counter()
+
+    active_reranker = reranker or default_reranker()
+    eff_filters: Dict[str, Any] = dict(filters) if filters else {}
+    if plan is not None and getattr(plan, "structured_filters", None) and not eff_filters:
+        eff_filters = dict(plan.structured_filters)
+
+    close_conn = False
+    use_hybrid = False
+    if conn is None:
+        conn = get_db_connection()
+        close_conn = True
+        from src.config import cfg as _cfg
+        use_hybrid = _cfg.HYBRID_SEARCH
+    close_qdrant = False   # the shared client is never closed per request
+    if qdrant_client is None:
+        qdrant_client = get_shared_qdrant_client()
+
+    try:
+        # ── Step 1: Gather and merge candidates from all sub-queries ──────────
+        merged_candidates: Dict[str, Dict[str, Any]] = {}
+        t_retrieval_start = _time.perf_counter()
+
+        clean_queries = [q.strip() for q in queries if q and q.strip()]
+        # One embedding request for all sub-queries (they used to be requested one after another).
+        if embedder_fn:
+            vectors = [embedder_fn(q) for q in clean_queries]
+        else:
+            vectors = embed_query_texts(clean_queries)
+
+        for q, qvec in zip(clean_queries, vectors):
+            sub_candidates = search_qdrant(
+                query_vector=qvec,
+                top_k=top_k,
+                filters=eff_filters if eff_filters else None,
+                collection_name=collection_name,
+                client=qdrant_client,
+            )
+            for c in sub_candidates:
+                cid = c["chunk_id"]
+                if cid not in merged_candidates:
+                    merged_candidates[cid] = c
+                else:
+                    # Keep highest Qdrant score across all sub-queries
+                    if c["qdrant_score"] > merged_candidates[cid]["qdrant_score"]:
+                        merged_candidates[cid] = c
+
+        multi_fusion: Dict[str, float] = {}
+        if use_hybrid and merged_candidates:
+            _cands = list(merged_candidates.values())
+            multi_fusion = _fuse_with_keywords(conn, queries[0], _cands, eff_filters, top_k)
+            for _c in _cands:
+                merged_candidates.setdefault(_c["chunk_id"], _c)
+
+        t_retrieval = (_time.perf_counter() - t_retrieval_start) * 1000.0
+        deduped_candidates = list(merged_candidates.values())
+        candidate_count = len(deduped_candidates)
+
+        if not deduped_candidates:
+            total_latency = (_time.perf_counter() - start_total) * 1000.0
+            return EvidencePackage(
+                query=queries[0],
+                filters=eff_filters if eff_filters else None,
+                top_k=top_k,
+                top_n=top_n,
+                items=[],
+                candidate_count=0,
+                deduplicated_count=0,
+                hydrated_count=0,
+                mismatched_chunk_ids=[],
+                final_count=0,
+                retrieval_latency_ms=round(t_retrieval, 2),
+                reranking_latency_ms=0.0,
+                total_latency_ms=round(total_latency, 2),
+                source_chunk_ids=[],
+            )
+
+        # ── Step 2: PostgreSQL authoritative hydration ────────────────────────
+        chunk_ids_to_fetch = [c["chunk_id"] for c in deduped_candidates]
+        hydrated_map = hydrate_chunks_from_postgres(conn, chunk_ids_to_fetch)
+
+        mismatched_ids: List[str] = []
+        valid_items: List[Dict[str, Any]] = []
+        for cand in deduped_candidates:
+            cid = cand["chunk_id"]
+            if cid in hydrated_map:
+                pg_data = hydrated_map[cid]
+                if eff_filters and "industry" in eff_filters:
+                    target_ind = eff_filters["industry"]
+                    if pg_data.get("industry", "").lower() != str(target_ind).lower():
+                        mismatched_ids.append(cid)
+                        continue
+                valid_items.append({
+                    **pg_data,
+                    "qdrant_score": cand["qdrant_score"],
+                    "point_id": cand.get("point_id"),
+                    "rerank_score": None,
+                    "fusion_score": multi_fusion.get(cid),
+                })
+            else:
+                mismatched_ids.append(cid)
+
+        hydrated_count = len(valid_items)
+
+        # ── Step 3: Rerank on primary (most specific) query ───────────────────
+        t1 = _time.perf_counter()
+        primary_q = queries[0]
+        reranked_items = active_reranker.rerank(primary_q, valid_items, top_n=None) if valid_items else []
+        t_rerank = (_time.perf_counter() - t1) * 1000.0
+
+        # ── Step 4: Sort and slice ────────────────────────────────────────────
+        def _sort_key(item: Dict[str, Any]):
+            r = item.get("rerank_score")
+            return (0 if r is not None else 1, -(float(r) if r is not None else float("-inf")), -float(item.get("qdrant_score", 0.0)), str(item.get("chunk_id", "")))
+
+        sorted_items = sorted(reranked_items, key=_sort_key)
+        final_slice = sorted_items[:top_n]
+
+        # ── Step 5: Package EvidenceItems ─────────────────────────────────────
+        evidence_items: List[EvidenceItem] = []
+        for rank_idx, item in enumerate(final_slice, start=1):
+            r_score = item.get("rerank_score")
+            eff_score = float(r_score) if r_score is not None else float(item.get("qdrant_score", 0.0))
+            evidence_items.append(
+                EvidenceItem(
+                    chunk_id=item["chunk_id"],
+                    document_id=item["document_id"],
+                    content=item["content"],
+                    industry=item.get("industry", "General"),
+                    doc_type=item.get("doc_type", "general"),
+                    chunk_type=item.get("chunk_type", "body"),
+                    document_title=item.get("document_title", item["document_id"]),
+                    section=item.get("section", ""),
+                    section_heading_original=item.get("section_heading_original", ""),
+                    source_uri=item.get("source_uri", ""),
+                    source_relative_path=item.get("source_relative_path", ""),
+                    content_hash=item.get("content_hash", ""),
+                    chunk_content_hash=item.get("chunk_content_hash", ""),
+                    qdrant_score=round(float(item["qdrant_score"]), 6),
+                    rerank_score=round(float(r_score), 6) if r_score is not None else None,
+                    retrieval_score=round(eff_score, 6),
+                    retrieval_rank=rank_idx,
+                    is_hydrated=True,
+                    parent_section=item.get("parent_section"),
+                    section_order=item.get("section_order"),
+                    primary_audience=item.get("primary_audience"),
+                    tags=item.get("tags") or [],
+                    source_start_line=item.get("source_start_line"),
+                    source_end_line=item.get("source_end_line"),
+                )
+            )
+
+        total_latency = (_time.perf_counter() - start_total) * 1000.0
+        return EvidencePackage(
+            query=queries[0],
+            filters=filters,
+            top_k=top_k,
+            top_n=top_n,
+            items=evidence_items,
+            candidate_count=candidate_count,
+            deduplicated_count=candidate_count,
+            hydrated_count=hydrated_count,
+            mismatched_chunk_ids=mismatched_ids,
+            final_count=len(evidence_items),
+            retrieval_latency_ms=round(t_retrieval, 2),
+            reranking_latency_ms=round(t_rerank, 2),
+            total_latency_ms=round(total_latency, 2),
+            source_chunk_ids=[item.chunk_id for item in evidence_items],
+        )
+
+    finally:
+        if close_conn and conn:
+            conn.close()
+        if close_qdrant and qdrant_client:
+            qdrant_client.close()

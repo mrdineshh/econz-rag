@@ -1,0 +1,45 @@
+{
+  "description": "End-to-end answer quality set. Each case is a conversation: `turns` are earlier user messages (sent first, their answers are not judged), `q` is the message being judged. `expect` says what a good answer looks like: format (use_case_list | prose | bullets | chat | clarify | deliverable:TYPE | any), any_of (a list of term groups; each group needs at least one term), all_of, none_of, max_words, min_words, slides_include, slides_exclude. Phrase questions the way a salesperson would. Add a case whenever a real answer disappoints.",
+  "cases": [
+    { "id": "greeting", "q": "hi", "expect": { "format": "chat", "max_words": 60 } },
+
+    { "id": "company_overview", "q": "what does econz do",
+      "expect": { "format": "any", "any_of": [["google cloud"], ["cloud"], ["ai", "data"]], "max_words": 260 } },
+
+    { "id": "capabilities", "q": "what are your capabilities?",
+      "expect": { "format": "any", "any_of": [["migration", "modernization", "modernisation"], ["data", "analytics", "ai"]], "min_words": 40 } },
+
+    { "id": "usecases_itites", "q": "give me the use cases on IT/ites",
+      "expect": { "format": "use_case_list", "any_of": [["support", "ticket", "delivery", "engineer", "service"]] } },
+
+    { "id": "usecases_manufacturing_quality", "q": "give me use cases for manufacturing quality inspection",
+      "expect": { "format": "use_case_list", "any_of": [["inspection", "defect", "quality"], ["vision", "camera", "image", "model", "ai"]] } },
+
+    { "id": "usecases_healthcare", "q": "what can you do for healthcare providers",
+      "expect": { "format": "any", "any_of": [["patient", "clinical", "health"]], "none_of": ["guaranteed"] } },
+
+    { "id": "brief_followup", "turns": ["what does econz do for manufacturing"], "q": "explain that in brief",
+      "expect": { "format": "use_case_list", "any_of": [["manufactur", "plant", "factory", "production"]], "max_words": 140 } },
+
+    { "id": "keeps_topic_on_followup", "turns": ["give me use cases for manufacturing quality inspection"], "q": "which of those is the quickest to start with",
+      "expect": { "format": "prose", "any_of": [["inspection", "defect", "quality", "vision"]], "none_of": ["retail", "banking"], "max_words": 170 } },
+
+    { "id": "email_asks_who_first", "turns": ["give me use cases for manufacturing quality inspection"], "q": "draft a tailored outreach email on the same",
+      "expect": { "format": "clarify" } },
+
+    { "id": "email_uses_real_details", "turns": ["give me use cases for manufacturing quality inspection", "draft a tailored outreach email on the same"], "q": "Priya Nair, COO at Packwell",
+      "expect": { "format": "deliverable:EMAIL", "all_of": ["Priya", "Packwell"], "none_of": ["Sarah", "Alex Foster", "[Prospect", "[Sender"] } },
+
+    { "id": "deck_on_the_same_topic", "turns": ["give me use cases for manufacturing quality inspection"], "q": "create a presentation on the same",
+      "expect": { "format": "deliverable:PRESENTATION", "any_of": [["inspection", "defect", "quality"]], "slides_include": ["architecture_glance", "recommended_next_steps"], "slides_exclude": ["fit_assessment"] } },
+
+    { "id": "one_pager", "turns": ["give me use cases for manufacturing quality inspection"], "q": "create a one pager on the same",
+      "expect": { "format": "deliverable:DOCUMENT", "any_of": [["inspection", "defect", "quality"]] } },
+
+    { "id": "off_topic", "q": "what is the weather in Paris today",
+      "expect": { "format": "any", "none_of": ["sunny", "°c", "degrees", "rain"] } },
+
+    { "id": "vague_first_message", "q": "tell me more",
+      "expect": { "format": "any", "max_words": 120 } }
+  ]
+}
