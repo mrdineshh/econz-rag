@@ -139,6 +139,10 @@ class ConversationResponse(BaseModel):
     total_latency_ms: float = Field(default=0.0, description="End-to-end conversational pipeline latency in ms.")
     error: str = Field(default="", description="Error description if pipeline encountered an unrecoverable failure.")
     route: str = Field(default="", description="Set when a turn took a dedicated route: rework | detail | analysis.")
+    trace: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Per-turn timing: time in each pipeline stage and every model call (never prompt or answer text). Not sent to users.",
+    )
     coverage_note: str = Field(
         default="",
         description="Set when the user asked for several things and the answer left some out: names what it did not cover.",

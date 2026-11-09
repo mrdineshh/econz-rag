@@ -230,8 +230,10 @@ def confirm_capabilities(need: str, items, match: CapabilityMatch) -> Capability
     # One reviewer can be talked into a stretch on a lucky pass. Three independent looks must ALL agree.
     try:
         from concurrent.futures import ThreadPoolExecutor
+        from src.utils.stage_timing import in_context
+        task = in_context(once)                 # worker threads: keep the calls counted in this turn's timing
         with ThreadPoolExecutor(max_workers=_CONFIRM_LOOKS) as pool:
-            results = list(pool.map(lambda _: once(), range(_CONFIRM_LOOKS)))
+            results = list(pool.map(lambda _: task(), range(_CONFIRM_LOOKS)))
     except Exception as exc:
         print(f"[capability_ideas] could not confirm capabilities ({type(exc).__name__}: {exc})")
         return CapabilityMatch(need=need, reasoning=f"unconfirmed: {exc}")

@@ -25,6 +25,7 @@ import uuid
 from typing import Any, Callable, Dict, List, Optional
 
 from src.config import cfg
+from src.utils import stage_timing
 
 from src.conversation.conversation_models import (
     ConversationResponse,
@@ -305,27 +306,50 @@ def process_conversation_turn(
     Turns of the SAME conversation are serialised: the turn reads the stored state, works for
     seconds, then writes it back, so two concurrent requests would otherwise lose one turn.
     """
-    active_store = store or get_conversation_store()
-    conv_id = conversation_id or f"conv_{uuid.uuid4().hex[:12]}"
-    shadow = _start_shadow_reading(user_query, active_store, conv_id)
-    with active_store.lock(conv_id):
-        response = _process_conversation_turn_unlocked(
-            user_query=user_query,
-            conversation_id=conv_id,
-            filters=filters,
-            top_k=top_k,
-            top_n=top_n,
-            store=active_store,
-            embedder_fn=embedder_fn,
-            reranker=reranker,
-            progress=progress,
-            on_delta=on_delta,
-            cancel_event=cancel_event,
-            sender=sender,
-            attachments=attachments,
-        )
-    _finish_shadow_reading(shadow, user_query, response)
-    return response
+    # Timing only observes: which stage the turn spent its time in, and every model call it made.
+    stage_timing.start_trace()
+    stage_timing.mark_stage("setup")
+    response: Optional[ConversationResponse] = None
+    try:
+        active_store = store or get_conversation_store()
+        conv_id = conversation_id or f"conv_{uuid.uuid4().hex[:12]}"
+        shadow = _start_shadow_reading(user_query, active_store, conv_id)
+        stage_timing.mark_stage("queued")             # waiting for this conversation's earlier turn, if any
+        with active_store.lock(conv_id):
+            stage_timing.mark_stage("starting")
+            response = _process_conversation_turn_unlocked(
+                user_query=user_query,
+                conversation_id=conv_id,
+                filters=filters,
+                top_k=top_k,
+                top_n=top_n,
+                store=active_store,
+                embedder_fn=embedder_fn,
+                reranker=reranker,
+                progress=progress,
+                on_delta=on_delta,
+                cancel_event=cancel_event,
+                sender=sender,
+                attachments=attachments,
+            )
+        _finish_shadow_reading(shadow, user_query, response)
+        return response
+    finally:
+        _trace = stage_timing.finish_trace()
+        if response is not None:
+            response.trace = _trace
+        _log_turn_trace(_trace)
+
+
+def _log_turn_trace(trace: Dict[str, Any]) -> None:
+    """One log line per turn so latency can be read from the production logs (no prompt or answer text)."""
+    if not trace:
+        return
+    try:
+        import json as _json
+        print("[turn_trace] " + _json.dumps(trace, separators=(",", ":")))
+    except Exception:
+        pass
 
 
 def _start_shadow_reading(user_query: str, store: BaseConversationStore, conv_id: str):
@@ -419,6 +443,7 @@ def _process_conversation_turn_unlocked(
     def _stage(stage: str, label: str) -> None:
         if cancel_event is not None and cancel_event.is_set():
             raise GenerationCancelled()
+        stage_timing.mark_stage(stage)
         if progress is not None:
             progress(stage, label)
 

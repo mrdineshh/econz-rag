@@ -7,8 +7,12 @@ on repeated embedding and generation calls.
 """
 
 import os
+import sys
 import threading
+import time
 from google import genai
+
+from src.utils import stage_timing
 
 # Load .env in case this module is imported before the server/app loads it
 try:
@@ -33,6 +37,72 @@ def thinking_kwargs() -> dict:
     return {"thinking_config": {"thinking_budget": budget}}
 
 
+def _caller_name(depth: int = 2) -> str:
+    """module.function of whoever called the model (for the per-turn timing report; never any prompt text)."""
+    try:
+        frame = sys._getframe(depth)
+        return f"{frame.f_globals.get('__name__', '?')}.{frame.f_code.co_name}"
+    except Exception:
+        return "?"
+
+
+class _TimedModels:
+    """The client's `models` with every call timed for the per-turn trace. Behaviour is otherwise untouched."""
+
+    def __init__(self, models) -> None:
+        self._models = models
+
+    def __getattr__(self, name):          # anything else is passed straight through
+        return getattr(self._models, name)
+
+    def _run(self, kind: str, fn, args, kwargs, caller: str):
+        started = time.perf_counter()
+        try:
+            result = fn(*args, **kwargs)
+        except Exception:
+            stage_timing.record_call(kind, (time.perf_counter() - started) * 1000.0, str(kwargs.get("model", "")), caller, ok=False)
+            raise
+        stage_timing.record_call(kind, (time.perf_counter() - started) * 1000.0, str(kwargs.get("model", "")), caller)
+        return result
+
+    def generate_content(self, *args, **kwargs):
+        return self._run("generate", self._models.generate_content, args, kwargs, _caller_name())
+
+    def embed_content(self, *args, **kwargs):
+        return self._run("embed", self._models.embed_content, args, kwargs, _caller_name())
+
+    def generate_content_stream(self, *args, **kwargs):
+        caller, model = _caller_name(), str(kwargs.get("model", ""))
+        started = time.perf_counter()
+        inner = self._models.generate_content_stream(*args, **kwargs)
+
+        def _timed():
+            first, ok = None, True
+            try:
+                for chunk in inner:
+                    if first is None:
+                        first = (time.perf_counter() - started) * 1000.0
+                    yield chunk
+            except Exception:
+                ok = False
+                raise
+            finally:
+                stage_timing.record_call("stream", (time.perf_counter() - started) * 1000.0, model, caller, ok, first)
+
+        return _timed()
+
+
+class _TimedClient:
+    """The shared genai client, with its model calls timed. `client.models.generate_content(...)` is unchanged."""
+
+    def __init__(self, client) -> None:
+        self._client = client
+        self.models = _TimedModels(client.models)
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
+
+
 _client_lock = threading.Lock()
 _cached_client = None
 
@@ -51,6 +121,6 @@ def get_gemini_client() -> genai.Client:
             api_key = raw_key.strip().lstrip("\ufeff")
             if not api_key:
                 raise EnvironmentError("GEMINI_API_KEY environment variable is not set.")
-            _cached_client = genai.Client(api_key=api_key)
+            _cached_client = _TimedClient(genai.Client(api_key=api_key))
 
     return _cached_client
