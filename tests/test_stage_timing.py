@@ -87,6 +87,38 @@ def test_model_calls_are_counted_with_their_caller_and_the_result_is_untouched()
     assert "secret prompt text" not in str(summary) and "the answer" not in str(summary)               # no content is recorded
 
 
+def test_tokens_are_counted_per_call_and_cost_appears_only_when_prices_are_configured(monkeypatch):
+    class Models(_FakeModels):
+        def generate_content(self, **kw):
+            return SimpleNamespace(text="x", usage_metadata=SimpleNamespace(prompt_token_count=1000, candidates_token_count=200,
+                                                                            thoughts_token_count=50))
+    client = _TimedClient(SimpleNamespace(models=Models()))
+    monkeypatch.delenv("GEMINI_PRICE_INPUT_PER_MTOK", raising=False)
+    monkeypatch.delenv("GEMINI_PRICE_OUTPUT_PER_MTOK", raising=False)
+    stage_timing.start_trace()
+    client.models.generate_content(model="m", contents="x")
+    client.models.generate_content(model="m", contents="y")
+    summary = stage_timing.finish_trace()
+    assert summary["tokens_in"] == 2000 and summary["tokens_out"] == 500             # hidden thinking tokens count as output
+    assert summary["estimated_cost_usd"] is None                                      # no price is built in
+    (caller,) = summary["by_caller"].values()
+    assert caller["tokens_in"] == 2000 and caller["n"] == 2
+
+    monkeypatch.setenv("GEMINI_PRICE_INPUT_PER_MTOK", "0.30")
+    monkeypatch.setenv("GEMINI_PRICE_OUTPUT_PER_MTOK", "2.50")
+    stage_timing.start_trace()
+    client.models.generate_content(model="m", contents="x")
+    assert stage_timing.finish_trace()["estimated_cost_usd"] == round((1000 * 0.30 + 250 * 2.50) / 1_000_000, 6)
+
+
+def test_a_response_without_usage_counts_no_tokens():
+    client, _ = _client()
+    stage_timing.start_trace()
+    client.models.generate_content(model="m", contents="x")
+    summary = stage_timing.finish_trace()
+    assert summary["tokens_in"] == 0 and summary["tokens_out"] == 0 and summary["llm_calls"] == 1
+
+
 def test_a_failing_call_is_recorded_and_still_raises():
     client, _ = _client()
     stage_timing.start_trace()

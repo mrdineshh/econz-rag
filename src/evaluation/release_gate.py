@@ -96,6 +96,52 @@ def latency_stats(report: List[Dict[str, Any]]) -> Dict[str, Any]:
     return {"all": block(secs), "by_outcome": {k: block(v) for k, v in sorted(by_outcome.items())}}
 
 
+def cost_stats(report: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """
+    Where the model cost goes, from the per-turn traces: model calls and tokens per turn (overall and by outcome), and the
+    callers (module.function) that account for the calls, time and tokens. Tokens are the real unit of cost; dollars appear
+    only when prices are configured (see stage_timing._estimate_cost).
+    """
+    turns = [(r["outcome"], r["trace"]) for c in report for run in c["runs"] for r in run if r.get("trace")]
+    if not turns:
+        return {}
+
+    def block(values: List[float]) -> Dict[str, float]:
+        return {"mean": round(statistics.mean(values), 1), "p50": round(statistics.median(values), 1),
+                "p95": round(_percentile(values, .95), 1), "max": round(max(values), 1)}
+
+    callers: Dict[str, Dict[str, float]] = {}
+    for _, trace in turns:
+        for name, agg in (trace.get("by_caller") or {}).items():
+            slot = callers.setdefault(name, {"calls": 0, "ms": 0.0, "tokens_in": 0, "tokens_out": 0})
+            slot["calls"] += agg.get("n", 0)
+            slot["ms"] += agg.get("ms", 0.0)
+            slot["tokens_in"] += agg.get("tokens_in", 0)
+            slot["tokens_out"] += agg.get("tokens_out", 0)
+    n = len(turns)
+    by_caller = {name: {"calls_per_turn": round(v["calls"] / n, 2), "seconds_per_turn": round(v["ms"] / 1000.0 / n, 2),
+                        "tokens_in_per_turn": round(v["tokens_in"] / n), "tokens_out_per_turn": round(v["tokens_out"] / n)}
+                 for name, v in sorted(callers.items(), key=lambda kv: -(kv[1]["tokens_in"] + 4 * kv[1]["tokens_out"]))}
+    by_outcome: Dict[str, Dict[str, Any]] = {}
+    for outcome in sorted({o for o, _ in turns}):
+        t = [tr for o, tr in turns if o == outcome]
+        by_outcome[outcome] = {"turns": len(t), "llm_calls": block([x.get("llm_calls", 0) for x in t]),
+                               "tokens_in": block([x.get("tokens_in", 0) for x in t]), "tokens_out": block([x.get("tokens_out", 0) for x in t])}
+    costs = [t["estimated_cost_usd"] for _, t in turns if t.get("estimated_cost_usd") is not None]
+    return {
+        "turns": n,
+        "llm_calls": block([t.get("llm_calls", 0) for _, t in turns]),
+        "tokens_in": block([t.get("tokens_in", 0) for _, t in turns]),
+        "tokens_out": block([t.get("tokens_out", 0) for _, t in turns]),
+        "embed_calls": block([t.get("embed_calls", 0) for _, t in turns]),
+        "total_tokens_in": sum(t.get("tokens_in", 0) for _, t in turns),
+        "total_tokens_out": sum(t.get("tokens_out", 0) for _, t in turns),
+        "estimated_cost_usd_total": round(sum(costs), 4) if costs else None,
+        "by_outcome": by_outcome,
+        "by_caller": by_caller,
+    }
+
+
 def evaluate(report: List[Dict[str, Any]], gold_cases: List[Dict[str, Any]], gate: Optional[Dict[str, Any]] = None,
              accepted: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     gate = {**DEFAULT_GATE, **(gate or {})}
@@ -177,5 +223,6 @@ def evaluate(report: List[Dict[str, Any]], gold_cases: List[Dict[str, Any]], gat
         "uncovered_categories": [k for k, v in coverage.items() if not v["cases"]],
         "coverage": coverage,
         "latency": lat,
+        "cost": cost_stats(report),
         "latency_gated": gate.get("latency_p95_max_s") is not None or gate.get("latency_max_s") is not None,
     }

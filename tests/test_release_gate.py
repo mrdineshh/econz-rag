@@ -139,6 +139,22 @@ def test_every_category_is_listed_so_a_gap_in_coverage_is_visible():
     assert "A" not in decision["uncovered_categories"] and "J" in decision["uncovered_categories"]
 
 
+def test_cost_is_reported_by_caller_and_outcome_from_the_traces():
+    def row(outcome, calls, tin, tout, callers):
+        return {"say": "x", "outcome": outcome, "problems": [], "seconds": 3.0,
+                "trace": {"llm_calls": calls, "tokens_in": tin, "tokens_out": tout, "embed_calls": 1, "estimated_cost_usd": None,
+                          "by_caller": callers}}
+    big = {"src.gen.generate": {"n": 1, "ms": 4000.0, "tokens_in": 6000, "tokens_out": 800}}
+    small = {"src.q.understand": {"n": 1, "ms": 1000.0, "tokens_in": 700, "tokens_out": 40}}
+    report = [{"id": "a", "runs": [[row("library", 2, 6700, 840, {**big, **small})], [row("chat", 1, 700, 40, small)]]}]
+    cost = rg.cost_stats(report)
+    assert cost["turns"] == 2 and cost["llm_calls"]["mean"] == 1.5 and cost["total_tokens_in"] == 7400
+    assert list(cost["by_caller"])[0] == "src.gen.generate"                              # the biggest spender first
+    assert cost["by_caller"]["src.q.understand"]["calls_per_turn"] == 1.0
+    assert set(cost["by_outcome"]) == {"library", "chat"} and cost["estimated_cost_usd_total"] is None
+    assert rg.cost_stats([{"id": "a", "runs": [[{"outcome": "x", "problems": [], "seconds": 1}]]}]) == {}   # no traces: nothing invented
+
+
 def test_the_thresholds_file_matches_the_documented_defaults():
     gate = json.loads((GOLD.parent / "release_gate.json").read_text(encoding="utf-8"))
     assert gate["min_clean_rate"] == 0.95 and gate["critical_min_clean_rate"] == 1.0 and gate["min_repeats"] >= 2

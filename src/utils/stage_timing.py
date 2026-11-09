@@ -38,10 +38,13 @@ class TurnTrace:
             self._close_stage(now)
             self._stage, self._stage_started = name, now
 
-    def record_call(self, kind: str, ms: float, model: str, caller: str, ok: bool, first_ms: Optional[float] = None) -> None:
+    def record_call(self, kind: str, ms: float, model: str, caller: str, ok: bool, first_ms: Optional[float] = None,
+                    tokens: Optional[Dict[str, int]] = None) -> None:
         entry = {"kind": kind, "ms": round(ms, 1), "model": model, "caller": caller, "ok": ok}
         if first_ms is not None:
             entry["first_chunk_ms"] = round(first_ms, 1)
+        if tokens:
+            entry["tokens"] = dict(tokens)
         with self._lock:
             self.calls.append(entry)
 
@@ -52,22 +55,44 @@ class TurnTrace:
             self._stage = None
             by_caller: Dict[str, Dict[str, Any]] = {}
             for c in self.calls:
-                agg = by_caller.setdefault(c["caller"], {"n": 0, "ms": 0.0, "failed": 0})
+                agg = by_caller.setdefault(c["caller"], {"n": 0, "ms": 0.0, "failed": 0, "tokens_in": 0, "tokens_out": 0})
                 agg["n"] += 1
                 agg["ms"] = round(agg["ms"] + c["ms"], 1)
                 agg["failed"] += 0 if c["ok"] else 1
+                agg["tokens_in"] += (c.get("tokens") or {}).get("in", 0)
+                agg["tokens_out"] += (c.get("tokens") or {}).get("out", 0)
             generate = [c for c in self.calls if c["kind"] != "embed"]
             embed = [c for c in self.calls if c["kind"] == "embed"]
+            tokens_in = sum((c.get("tokens") or {}).get("in", 0) for c in generate)
+            tokens_out = sum((c.get("tokens") or {}).get("out", 0) for c in generate)   # includes any hidden "thinking" tokens
             return {
                 "total_ms": round((now - self.started) * 1000.0, 1),
                 "stages_ms": {k: round(v, 1) for k, v in self.stages_ms.items()},
                 "llm_calls": len(generate),
                 "llm_ms": round(sum(c["ms"] for c in generate), 1),
+                "tokens_in": tokens_in,
+                "tokens_out": tokens_out,
+                "estimated_cost_usd": _estimate_cost(tokens_in, tokens_out),
                 "embed_calls": len(embed),
                 "embed_ms": round(sum(c["ms"] for c in embed), 1),
                 "failed_calls": sum(1 for c in self.calls if not c["ok"]),
                 "by_caller": by_caller,
             }
+
+
+def _estimate_cost(tokens_in: int, tokens_out: int) -> Optional[float]:
+    """
+    Dollars for the turn, ONLY when the prices are configured (GEMINI_PRICE_INPUT_PER_MTOK and
+    GEMINI_PRICE_OUTPUT_PER_MTOK, dollars per million tokens). No price is built in: they change, and a stale number
+    is worse than none. Without them the report shows tokens, which is the real unit of cost.
+    """
+    import os
+    try:
+        price_in = float(os.environ["GEMINI_PRICE_INPUT_PER_MTOK"])
+        price_out = float(os.environ["GEMINI_PRICE_OUTPUT_PER_MTOK"])
+    except (KeyError, ValueError):
+        return None
+    return round((tokens_in * price_in + tokens_out * price_out) / 1_000_000.0, 6)
 
 
 def start_trace() -> TurnTrace:
@@ -93,10 +118,24 @@ def mark_stage(name: str) -> None:
         trace.mark_stage(name)
 
 
-def record_call(kind: str, ms: float, model: str, caller: str, ok: bool = True, first_ms: Optional[float] = None) -> None:
+def record_call(kind: str, ms: float, model: str, caller: str, ok: bool = True, first_ms: Optional[float] = None,
+                tokens: Optional[Dict[str, int]] = None) -> None:
     trace = _CURRENT.get()
     if trace is not None:
-        trace.record_call(kind, ms, model, caller, ok, first_ms)
+        trace.record_call(kind, ms, model, caller, ok, first_ms, tokens)
+
+
+def tokens_of(response: Any) -> Optional[Dict[str, int]]:
+    """Token counts the API reports on a response (input, output including hidden thinking), or None when it reports none."""
+    usage = getattr(response, "usage_metadata", None)
+    if usage is None:
+        return None
+    try:
+        tokens_in = int(getattr(usage, "prompt_token_count", 0) or 0)
+        out = int(getattr(usage, "candidates_token_count", 0) or 0) + int(getattr(usage, "thoughts_token_count", 0) or 0)
+    except (TypeError, ValueError):
+        return None
+    return {"in": tokens_in, "out": out} if (tokens_in or out) else None
 
 
 def in_context(fn: Callable[..., Any]) -> Callable[..., Any]:

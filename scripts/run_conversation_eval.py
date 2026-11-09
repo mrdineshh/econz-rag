@@ -224,6 +224,16 @@ def main() -> int:
         a = lat["all"]
         print(f"latency (seconds): p50 {a['p50']}  p95 {a['p95']}  max {a['max']}  "
               f"({'gated' if decision['latency_gated'] else 'reported only: no baseline threshold set'})")
+    cost = decision.get("cost") or {}
+    if cost:
+        c, tin, tout = cost["llm_calls"], cost["tokens_in"], cost["tokens_out"]
+        print(f"per turn: model calls mean {c['mean']} p50 {c['p50']} p95 {c['p95']} max {c['max']}; tokens in mean {tin['mean']:.0f} "
+              f"p95 {tin['p95']:.0f}; tokens out mean {tout['mean']:.0f} p95 {tout['p95']:.0f}; total tokens {cost['total_tokens_in']} in / "
+              f"{cost['total_tokens_out']} out over {cost['turns']} turns")
+        print("  where it goes (per turn):")
+        for name, v in list(cost["by_caller"].items())[:8]:
+            print(f"    {name.replace('src.', ''):62} {v['calls_per_turn']:>5} calls  {v['seconds_per_turn']:>5}s  "
+                  f"{v['tokens_in_per_turn']:>6} in  {v['tokens_out_per_turn']:>5} out")
     print(f"revision {metadata['application_revision']} (dirty: {metadata['git']['dirty']}), prompts {metadata['prompts']['hash']}, "
           f"model {metadata['generation_model']}, knowledge base: {metadata['knowledge_base'].get('source')}")
     print(f"Report: {path}")

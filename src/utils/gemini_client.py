@@ -62,7 +62,8 @@ class _TimedModels:
         except Exception:
             stage_timing.record_call(kind, (time.perf_counter() - started) * 1000.0, str(kwargs.get("model", "")), caller, ok=False)
             raise
-        stage_timing.record_call(kind, (time.perf_counter() - started) * 1000.0, str(kwargs.get("model", "")), caller)
+        stage_timing.record_call(kind, (time.perf_counter() - started) * 1000.0, str(kwargs.get("model", "")), caller,
+                                 tokens=stage_timing.tokens_of(result))
         return result
 
     def generate_content(self, *args, **kwargs):
@@ -77,17 +78,19 @@ class _TimedModels:
         inner = self._models.generate_content_stream(*args, **kwargs)
 
         def _timed():
-            first, ok = None, True
+            first, ok, last = None, True, None
             try:
                 for chunk in inner:
                     if first is None:
                         first = (time.perf_counter() - started) * 1000.0
+                    last = chunk                    # the final chunk carries the usage
                     yield chunk
             except Exception:
                 ok = False
                 raise
             finally:
-                stage_timing.record_call("stream", (time.perf_counter() - started) * 1000.0, model, caller, ok, first)
+                stage_timing.record_call("stream", (time.perf_counter() - started) * 1000.0, model, caller, ok, first,
+                                         tokens=stage_timing.tokens_of(last))
 
         return _timed()
 
