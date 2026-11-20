@@ -91,6 +91,7 @@ def check_content_for_citation_leaks(
     content: Dict[str, Any],
     is_table: bool = False,
     allowed_source_refs: Optional[List[str]] = None,
+    allowed_urls: Optional[List[str]] = None,
 ) -> List[str]:
     """
     Scan all string fields in a deliverable.content dict.
@@ -100,9 +101,12 @@ def check_content_for_citation_leaks(
     _TABLE_PROVENANCE_FIELDS are exempt from generic citation patterns.
     When allowed_source_refs is provided, each non-empty provenance cell
     is validated against the allowed set to catch fabricated identifiers.
+
+    `allowed_urls` are links the USER typed (an event's registration link): exactly those are not leaks; any other URL still is.
     """
     issues: List[str] = []
     _allowed = set(allowed_source_refs) if allowed_source_refs else set()
+    _urls = {u.strip().rstrip(".,;:)").lower() for u in (allowed_urls or []) if u and u.strip()}
 
     def _leaf_key(path: str) -> str:
         return path.split(".")[-1].split("[")[0]
@@ -124,6 +128,8 @@ def check_content_for_citation_leaks(
                         )
                 return  # skip generic citation scan for provenance fields
             hits = [m.group(0) for p in _CITATION_PATTERNS for m in p.finditer(value)]
+            if _urls:
+                hits = [h for h in hits if h.strip().rstrip(".,;:)").lower() not in _urls]
             if hits:
                 issues.append(f"Citation leak in field '{path}': {hits[:3]}")
         elif isinstance(value, dict):
@@ -265,6 +271,7 @@ class DeliverableValidator:
         requested_columns: Optional[List[str]] = None,
         allowed_source_refs: Optional[List[str]] = None,
         grounding_text: Optional[str] = None,
+        allowed_urls: Optional[List[str]] = None,
     ) -> ValidationResult:
         """
         Run all applicable guards on the deliverable content.
@@ -331,6 +338,7 @@ class DeliverableValidator:
             content,
             is_table=is_table,
             allowed_source_refs=allowed_source_refs,
+            allowed_urls=allowed_urls,
         )
         if leak_issues:
             issues.extend(leak_issues)

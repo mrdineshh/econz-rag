@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from './Icon.jsx';
 import { fetchAdminRequests, setRequestStatus } from '../lib/api.js';
 import { formatWhen } from '../lib/bugReport.js';
-import { demandNote, requestMailto, whoIsWaiting } from '../lib/requests.js';
+import { demandNote, keptUntil, requestMailto, whoIsWaiting } from '../lib/requests.js';
 
 const TABS = [
   { key: 'open', label: 'Waiting' },
@@ -20,7 +20,10 @@ const TABS = [
 const OUTCOME = {
   declined: 'Told to contact the administrator',
   ideas: 'Given ideas from existing capabilities',
+  no_match: 'Nothing in the library matched',
   needs_goal: 'Asked what they want to achieve',
+  feedback: 'Rated an answer not useful: the library does not hold what they expected',
+  proposed: 'Sent their material to the team as a proposed new case',
 };
 
 function RequestCard({ item, onChanged, showToast }) {
@@ -29,6 +32,15 @@ function RequestCard({ item, onChanged, showToast }) {
   const handled = item.status === 'handled';
   const mailto = requestMailto(item);
   const demand = demandNote(item);
+
+  const copyMaterial = async () => {
+    try {
+      await navigator.clipboard.writeText(item.material_text || '');
+      showToast?.('Copied');
+    } catch {
+      showToast?.('Could not copy. Select the text and copy it.', 5000);
+    }
+  };
 
   const change = async () => {
     setBusy(true);
@@ -53,6 +65,21 @@ function RequestCard({ item, onChanged, showToast }) {
 
       <p className="admin-req-label">{handled ? 'Asked for a use case on:' : 'Is waiting for a use case on:'}</p>
       <p className="admin-bug-text admin-req-text">{item.request}</p>
+
+      {item.material_brief && (
+        <div className="admin-req-material">
+          <p className="admin-req-label">About the attached material{item.material_names ? ` (${item.material_names})` : ''}:</p>
+          <p className="admin-bug-text">{item.material_brief}</p>
+        </div>
+      )}
+
+      {item.material_text && (
+        <details className="admin-req-kept">
+          <summary>Read the material they sent · kept until {keptUntil(item.material_expires_at) || 'it is deleted'}, then deleted</summary>
+          <pre className="admin-req-pre">{item.material_text}</pre>
+          <button type="button" className="btn-pill" onClick={copyMaterial}><Icon name="copy" /> Copy text</button>
+        </details>
+      )}
 
       <p className="admin-req-meta">
         {OUTCOME[item.outcome] || OUTCOME.declined}
@@ -125,7 +152,7 @@ export function AdminRequestsPanel({ open, onClose, onCountsChange, showToast })
           </span>
         </div>
 
-        <p className="profile-note">People who asked for a use case the library does not have. Write it, then mark the request handled.</p>
+        <p className="profile-note">People who asked for a use case the library does not have, including material they attached (with a short brief of what it is). Material a person chose to send is kept 15 days, then deleted. Write the use case, then mark the request handled.</p>
 
         <div className="admin-tabs" role="tablist">
           {TABS.map(({ key, label }) => {

@@ -88,6 +88,97 @@ export async function setRequestStatus(requestId, status, note = '') {
   return jsonOrThrow(res, `Could not update the request (${res.status}).`);
 }
 
+/**
+ * The person chose to send their attached material to the team as a proposed new case. Resolves with { id, kept_days }.
+ * `attachments` are the files as they were sent with the question: [{ name, text }].
+ */
+export async function submitMaterial(attachments, question = '') {
+  const res = await fetch(`${API_BASE}/api/requests/submit-material`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(await authHeader()) },
+    body: JSON.stringify({ attachments: attachments.map(({ name, text }) => ({ name, text })), question }),
+  });
+  return jsonOrThrow(res, `Your material could not be sent (${res.status}).`);
+}
+
+/** Use cases added to the library: { new: [...], recent: [...] }, each { id, title, industry, added_at, asked_by_you }. */
+export async function fetchNotices() {
+  const res = await fetch(`${API_BASE}/api/notices`, { headers: { ...(await authHeader()) } });
+  return jsonOrThrow(res, `Could not load what's new (${res.status}).`);
+}
+
+/** The person has seen what was added so far. */
+export async function markNoticesSeen() {
+  const res = await fetch(`${API_BASE}/api/notices/seen`, { method: 'POST', headers: { ...(await authHeader()) } });
+  return jsonOrThrow(res, `Could not save that (${res.status}).`);
+}
+
+// ── Knowledge ingestion (administrator) ───────────────────────────────────────
+
+async function adminPost(path, body, fallback) {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(await authHeader()) },
+    body: JSON.stringify(body || {}),
+  });
+  return jsonOrThrow(res, fallback);
+}
+
+/** Everything the ingestion panel shows: industries, the run in progress, recent runs, the result waiting, the live index. */
+export async function fetchIngestion() {
+  const res = await fetch(`${API_BASE}/api/admin/ingestion`, { headers: { ...(await authHeader()) } });
+  return jsonOrThrow(res, `Could not load the ingestion status (${res.status}).`);
+}
+
+/** The small poll: { running, unseen, candidate_ready, latest }. */
+export async function fetchIngestionSummary() {
+  const res = await fetch(`${API_BASE}/api/admin/ingestion/summary`, { headers: { ...(await authHeader()) } });
+  return jsonOrThrow(res, `Could not load the ingestion summary (${res.status}).`);
+}
+
+/**
+ * Store an attached Markdown file in the bucket. Resolves with { stored: true, ... } or, for a file with no usable header,
+ * { stored: false, needs_header: true, missing, suggested }: send it again with `header` to confirm.
+ */
+export async function uploadSource({ filename, industry, text, replace = false, header = null, original = null }) {
+  return adminPost('/api/admin/ingestion/upload', {
+    filename, industry, text, replace, ...(header ? { header } : {}),
+    // the PDF a reviewed draft was converted from, kept in the bucket beside the document for reference
+    ...(original ? { original_pdf_name: original.name, original_pdf_b64: original.b64 } : {}),
+  }, 'The file could not be stored.');
+}
+
+/**
+ * Convert a PDF to a Markdown DRAFT for review (nothing is stored). Resolves with { markdown, header, fidelity, pages, markdown_filename,
+ * industry }: the draft, a suggested header, and how well the draft matches the PDF.
+ */
+export async function convertPdfSource({ filename, industry, pdfBase64 }) {
+  return adminPost('/api/admin/ingestion/pdf/convert', { filename, industry, pdf_b64: pdfBase64 }, 'The PDF could not be converted.');
+}
+
+/** Start the real ingestion in the background. mode = 'apply' (database + candidate index) or 'check' (preview only). */
+export async function runIngestion(mode = 'apply') {
+  return adminPost('/api/admin/ingestion/run', { mode }, 'The ingestion could not be started.');
+}
+
+export async function fetchIngestionRun(runId) {
+  const res = await fetch(`${API_BASE}/api/admin/ingestion/runs/${runId}`, { headers: { ...(await authHeader()) } });
+  return jsonOrThrow(res, `Could not load the run (${res.status}).`);
+}
+
+export async function markIngestionSeen(runId) {
+  return adminPost(`/api/admin/ingestion/runs/${runId}/seen`, {}, 'Could not update the run.');
+}
+
+/** Make a finished run's index the one the service searches. */
+export async function promoteIngestion(runId) {
+  return adminPost('/api/admin/ingestion/promote', { run_pk: runId }, 'The index could not be made live.');
+}
+
+export async function rollbackIngestion() {
+  return adminPost('/api/admin/ingestion/rollback', {}, 'The roll back failed.');
+}
+
 /** Administrator: answers users rated (status = pending | correct | wrong | all; rating = any | up | down). */
 export async function fetchAdminReviews(status = 'pending', rating = 'any') {
   const query = `status=${encodeURIComponent(status)}&rating=${encodeURIComponent(rating)}`;

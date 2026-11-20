@@ -11,7 +11,8 @@ import { buildContext } from '../lib/contextData.js';
 export function ContextPanel({
   turn, open, onClose, onSelectPrompt,
   bugContext = {}, showToast, isAdmin = false, openBugs = 0, onOpenAdmin,
-  openRequests = 0, onOpenRequests, openReviews = 0, onOpenReviews,
+  openRequests = 0, onOpenRequests,   ingestion = null, onOpenIngestion,
+  notices = null,
 }) {
   const ctx = buildContext(turn);
   const { confidence } = ctx;
@@ -94,6 +95,20 @@ export function ContextPanel({
         </div>
       )}
 
+      {notices?.recent?.length > 0 && (
+        <section className="context-block context-news" aria-label="New in the library">
+          <h3 className="context-label">New in the library</h3>
+          <ul className="context-facts">
+            {notices.recent.slice(0, 6).map((n) => (
+              <li key={n.id}>
+                <span className="context-fact-label">{n.industry || 'Library'}</span>
+                <span>{n.title}{n.asked_by_you ? <span className="pill pill--on context-news-pill">You asked for this</span> : null}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <div className="context-footer">
         <BugReport context={bugContext} showToast={showToast} />
 
@@ -114,13 +129,17 @@ export function ContextPanel({
                 </button>
               </li>
               <li>
-                <button type="button" className="context-row" onClick={onOpenReviews}>
+                <button type="button" className="context-row" onClick={onOpenIngestion}>
                   <span className="context-row-lead">
-                    <Icon name="thumbup" />
-                    <span className="context-row-title">Answer reviews</span>
+                    <Icon name="file" />
+                    <span className="context-row-title">Knowledge ingestion</span>
                   </span>
                   <span className="context-row-trail">
-                    {openReviews > 0 && <span className="pill pill--off" aria-label={`${openReviews} to review`}>{openReviews} to review</span>}
+                    {ingestion?.running && <span className="pill pill--off" aria-label="An ingestion is running">Running</span>}
+                    {!ingestion?.running && ingestion?.candidate_ready && <span className="pill pill--off" aria-label="Ready to make live">Ready to go live</span>}
+                    {!ingestion?.running && !ingestion?.candidate_ready && ingestion?.unseen > 0 && (
+                      <span className="pill pill--off" aria-label={`${ingestion.unseen} finished`}>{ingestion.unseen} finished</span>
+                    )}
                     <Icon name="chevronright" className="context-row-icon" />
                   </span>
                 </button>

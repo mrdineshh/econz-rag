@@ -1,23 +1,23 @@
 ========================================================================
   ECONZ RAG PIPELINE — PHASE 4: EMBEDDINGS & QDRANT INDEX REPORT
 ========================================================================
-Generated At            : 2026-10-22T04:52:41.438944+00:00
-Execution Status        : DRY_RUN_PASSED
+Generated At            : 2026-11-18T06:44:16.730563+00:00
+Execution Status        : SUCCESS
 Validation Passed       : True
-Dry Run Mode            : True
+Dry Run Mode            : False
 Target Qdrant Collection: econz_chunks
 Embedding Model         : models/gemini-embedding-001
 Embedding Dimension     : 768
 ------------------------------------------------------------------------
 RECONCILIATION SUMMARY:
 ------------------------------------------------------------------------
-  PostgreSQL Chunks Total: 311
-  Qdrant Points Initial  : 1511
-  Points Inserted        : 14
+  PostgreSQL Chunks Total: 321
+  Qdrant Points Initial  : 1514
+  Points Inserted        : 21
   Points Updated         : 0
-  Points Skipped (Unchg) : 297
+  Points Skipped (Unchg) : 300
   Points Failed          : 0
-  Qdrant Points Final    : 1511
+  Qdrant Points Final    : 1535
   Stale Points Detected  : 1214
 ------------------------------------------------------------------------
 SEMANTIC INDEX INTEGRITY:

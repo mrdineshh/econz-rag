@@ -22,6 +22,8 @@ param (
 
 $ErrorActionPreference = "Continue"
 Set-Location (Split-Path -Parent $PSScriptRoot)
+# The project's own Python when there is one (it has the packages the tests need), else whatever is on the path.
+$Py = if (Test-Path ".venv\Scripts\python.exe") { (Resolve-Path ".venv\Scripts\python.exe").Path } else { "python" }
 
 function Step([string]$Name, [scriptblock]$Run) {
     Write-Host ""
@@ -36,12 +38,12 @@ function Step([string]$Name, [scriptblock]$Run) {
 
 Step "1/4 unit tests (offline profile)" {
     $env:ECONZ_TEST_PROFILE = "offline"
-    python -m pytest tests -q -p no:cacheprovider
+    & $Py -m pytest tests -q -p no:cacheprovider
 }
 
 Step "2/4 unit tests (production profile)" {
     $env:ECONZ_TEST_PROFILE = "production"
-    python -m pytest tests -q -p no:cacheprovider
+    & $Py -m pytest tests -q -p no:cacheprovider
     $code = $LASTEXITCODE
     Remove-Item Env:ECONZ_TEST_PROFILE -ErrorAction SilentlyContinue
     $global:LASTEXITCODE = $code
@@ -65,7 +67,7 @@ if (-not $SkipGate) {
         $args = @("scripts\run_conversation_eval.py", "--repeat", $Repeat)
         if ($Library) { $args += @("--library", $Library) }
         $env:CAPABILITY_IDEAS = "true"; $env:UNDERSTANDING_MODE = "model"; $env:REVIEW_GUIDANCE = "false"
-        python @args
+        & $Py @args
     }
 } else { Write-Host "4/4 release gate: skipped (-SkipGate). A release needs it." -ForegroundColor Yellow }
 

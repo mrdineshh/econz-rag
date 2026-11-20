@@ -9,3 +9,4 @@ export const uploadDeliverableToDrive = offline;
 export const openDownload = offline;
 export const openSource = offline;
 export const sendFeedback = offline;
+export const submitMaterial = offline;

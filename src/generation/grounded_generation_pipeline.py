@@ -634,6 +634,9 @@ def clean_follow_up(text: str) -> str:
     text = " ".join((text or "").split())
     if not text or len(text.split()) > 30 or _FOLLOW_UP_BAD.search(text):
         return ""
+    from src.conversation.discovery import is_generic
+    if is_generic(text):           # "Would you like to know more about ...?" finds out nothing about what the user needs
+        return ""
     if text.count("?") + text.count(".") + text.count("!") > 2:
         return ""
     return text
@@ -672,6 +675,25 @@ def specific_follow_up(labels: List[str]) -> str:
         choices = ", ".join(names[:-1]) + f" or {names[-1]}"
         return f"Which of these is closest to what you need: {choices}? Or tell me the problem you want to solve."
     return "What problem do you want to solve? Tell me, and I will point you to the closest use case."
+
+
+def without_creation(intent_result, query: str, answer_mode: str = ""):
+    """
+    The system finds use cases and capabilities; it does not create use cases. A question the classifier read as "combine / apply /
+    create / design / workflow" would have the writer COMPOSE an application for a sector the library does not cover, and the result looked
+    like a real Econz use case. Outside the ideas route (which first picks real capabilities), such a question is answered only from what the
+    library says: the synthesis and combination intents become an ordinary library answer. Nothing else changes.
+    """
+    from src.generation.intent_classifier import IntentClassification, _USE_CASE_PATTERNS
+
+    if answer_mode in ("ideas", "refine") or intent_result.intent not in (IntentType.CROSS_DOMAIN_SYNTHESIS, IntentType.CAPABILITY_COMBINATION):
+        return intent_result
+    answer_as = IntentType.USE_CASE_DISCOVERY if _USE_CASE_PATTERNS.search(query or "") else IntentType.FACTUAL_LOOKUP
+    print(f"[grounded_generation_pipeline] {intent_result.intent.value} answered as {answer_as.value}: the library answers, it does not compose use cases")
+    return IntentClassification(
+        intent=answer_as, confidence=intent_result.confidence, source="rules",
+        reasoning=f"{intent_result.intent.value} is not composed: answered from what the library says.",
+    )
 
 
 def generate_grounded_response(
@@ -759,6 +781,7 @@ def generate_grounded_response(
             semantic_fallback_threshold=semantic_fallback_threshold,
             knowledge_type=knowledge_type,
         )
+    intent_result = without_creation(intent_result, query, answer_mode)
     print(
         f"[grounded_generation_pipeline] Intent: {intent_result.intent.value} "
         f"(confidence={intent_result.confidence:.2f}, source={intent_result.source})"
@@ -951,6 +974,11 @@ def generate_grounded_response(
         included_chunk_ids=included_chunk_ids,
     )
 
+    # How well the claims are backed by the library text they cite, measured on the model's own wording (before the lines are relabelled or
+    # reworded for readers). The guard against invented use cases and the "Generated use case" label use this, not the model's DERIVED labels.
+    from src.generation.library_support import answer_support
+    _library_support = answer_support(validated_sections, getattr(evidence_package, "items", []))
+
     from src.generation.claim_labels import label_unlabelled_claims
     _is_list = intent_result.intent == IntentType.USE_CASE_DISCOVERY
     if not _is_list:        # a list is name + one plain line: no Challenge / Solution / Outcome labels
@@ -959,6 +987,11 @@ def generate_grounded_response(
         for _section in validated_sections:
             for _claim in _section.claims:
                 _claim.text = tighten_one_liner(_claim.text)
+
+    # The Solution says what the customer's people get, not which tools do what. Runs on every answer: a question about one use case
+    # is classed as a list but is written in the full Challenge / Solution / Outcome layout. (Only tool names count in a one-line list.)
+    from src.generation.plain_language import plain_language_pass
+    plain_language_pass(validated_sections, query)
 
     # Lists, ideas and "suggest use cases" always end with a question that finds out what the user needs.
     _follow_up = clean_follow_up(getattr(draft, "follow_up", ""))
@@ -980,4 +1013,5 @@ def generate_grounded_response(
         generation_model=model_name,
         generation_latency_ms=round(latency_ms, 2),
         follow_up=_follow_up,
+        library_support=_library_support,
     )

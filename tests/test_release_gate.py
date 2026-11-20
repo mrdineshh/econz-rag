@@ -47,6 +47,16 @@ def test_the_checks_in_the_real_set_are_not_empty():
             assert turn["expect"], f"{case['id']}: a turn with nothing to check passes anything"
 
 
+def test_a_draft_case_from_a_review_cannot_enter_the_gate_until_it_is_completed():
+    draft = {"id": "review_5", "severity": "major", "categories": ["B", "J"], "needs_expectation": True,
+             "turns": [{"say": "q", "expect": {"outcome": ["library"], "TODO": "write what the right answer must contain"}}]}
+    problems = " ".join(rg.validate_gold([draft]))
+    assert "still a draft" in problems and "still has a TODO" in problems
+    done = {"id": "review_5", "severity": "major", "categories": ["B", "J"],
+            "turns": [{"say": "q", "expect": {"outcome": ["library"], "text_any": [["first step"]]}}]}
+    assert rg.validate_gold([done]) == []
+
+
 def test_a_broken_evaluation_set_is_reported():
     problems = rg.validate_gold([
         {"id": "a", "severity": "urgent", "categories": ["A"], "turns": [{"say": "x", "expect": {"outcome": "library"}}]},
@@ -153,6 +163,50 @@ def test_cost_is_reported_by_caller_and_outcome_from_the_traces():
     assert cost["by_caller"]["src.q.understand"]["calls_per_turn"] == 1.0
     assert set(cost["by_outcome"]) == {"library", "chat"} and cost["estimated_cost_usd_total"] is None
     assert rg.cost_stats([{"id": "a", "runs": [[{"outcome": "x", "problems": [], "seconds": 1}]]}]) == {}   # no traces: nothing invented
+
+
+def _write_report(folder, name, *, verdict="PASS", fingerprint="abc", partial=False, age_hours=1.0):
+    import os
+    import time
+    path = folder / name
+    path.write_text(json.dumps({"metadata": {"code_fingerprint": fingerprint, "partial": partial},
+                                "gate": {"verdict": verdict, "totals": {"clean": 52, "case_runs": 52}}, "cases": []}), encoding="utf-8")
+    stamp = time.time() - age_hours * 3600
+    os.utime(path, (stamp, stamp))
+    return path
+
+
+def test_a_release_needs_a_complete_passing_gate_run_on_exactly_this_code(tmp_path):
+    assert not rg.release_allowed(tmp_path, "abc")["allowed"]                              # no report at all
+    _write_report(tmp_path, "conversation_1.json", fingerprint="abc")
+    decision = rg.release_allowed(tmp_path, "abc")
+    assert decision["allowed"] and "52/52" in decision["reason"]
+    changed = rg.release_allowed(tmp_path, "different-code")
+    assert not changed["allowed"] and "different code" in changed["reason"]               # the code changed after the pass
+
+
+def test_a_blocked_partial_or_old_report_does_not_allow_a_release(tmp_path):
+    _write_report(tmp_path, "conversation_blocked.json", verdict="BLOCKED")
+    assert not rg.release_allowed(tmp_path, "abc")["allowed"]
+    _write_report(tmp_path, "conversation_partial.json", partial=True)
+    assert not rg.release_allowed(tmp_path, "abc")["allowed"]
+    _write_report(tmp_path, "conversation_old.json", age_hours=30)
+    old = rg.release_allowed(tmp_path, "abc")
+    assert not old["allowed"] and "30 h old" in old["reason"]
+
+
+def test_the_code_fingerprint_changes_with_the_code_and_not_with_the_clock(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "api").mkdir()
+    (tmp_path / "eval").mkdir()
+    (tmp_path / "src" / "a.py").write_text("x = 1")
+    (tmp_path / "eval" / "release_gate.json").write_text("{}")
+    first = rm.code_fingerprint(tmp_path)
+    assert first == rm.code_fingerprint(tmp_path)
+    (tmp_path / "src" / "a.py").write_text("x = 2")
+    assert rm.code_fingerprint(tmp_path) != first
+    (tmp_path / "eval" / "release_gate.json").write_text('{"min_clean_rate": 0.5}')       # loosening the thresholds also counts
+    assert rm.code_fingerprint(tmp_path) != first
 
 
 def test_the_thresholds_file_matches_the_documented_defaults():

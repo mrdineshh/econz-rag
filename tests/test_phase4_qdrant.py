@@ -349,6 +349,50 @@ def test_stale_point_detection(populated_db, in_memory_qdrant):
     assert len(pts) == 1, "Stale point should NOT be deleted automatically"
 
 
+def test_an_index_that_also_holds_unmanaged_points_still_reconciles(populated_db, in_memory_qdrant):
+    """
+    The production index holds 1,214 older PDF-derived points next to the pipeline's own chunks. They are not in PostgreSQL, so they are
+    reported as stale and left alone, and they must NOT make an otherwise complete indexing fail the count reconciliation
+    (a live run failed with "PostgreSQL has 321 chunks, Qdrant has 1535 points" for exactly this reason).
+    """
+    embedder = mock_embedder(dimension=768)
+    in_memory_qdrant.create_collection("test_legacy_col", vectors_config=VectorParams(size=768, distance=Distance.COSINE))
+    legacy_ids = [str(uuid.uuid4()) for _ in range(7)]
+    in_memory_qdrant.upsert(
+        collection_name="test_legacy_col",
+        points=[PointStruct(id=pid, vector=[0.1] * 768, payload={"chunk_id": f"FIN-00{i}_pdf_chunk", "embedding_version": "reindex_v1"})
+                for i, pid in enumerate(legacy_ids)],
+    )
+
+    res = index_chunks_to_qdrant(conn=populated_db, qdrant_client=in_memory_qdrant, collection_name="test_legacy_col", embedder_fn=embedder)
+
+    assert res["status"] == "SUCCESS" and res["validation_passed"] is True and res["validation_errors"] == []
+    assert res["points_inserted"] == N_CHUNKS and res["stale_points_count"] == 7
+    assert res["qdrant_points_final"] == N_CHUNKS + 7 and res["qdrant_points_managed"] == N_CHUNKS
+    assert len(in_memory_qdrant.retrieve(collection_name="test_legacy_col", ids=legacy_ids)) == 7      # not one of them was touched
+
+    again = index_chunks_to_qdrant(conn=populated_db, qdrant_client=in_memory_qdrant, collection_name="test_legacy_col", embedder_fn=embedder)
+    assert again["status"] == "SUCCESS" and again["points_skipped"] == N_CHUNKS and again["points_inserted"] == 0
+
+
+def test_a_chunk_that_is_really_missing_from_the_index_is_still_caught(populated_db, in_memory_qdrant, monkeypatch):
+    """Leaving the unmanaged points out of the comparison must not hide a real problem: a PostgreSQL chunk with no point still fails."""
+    embedder = mock_embedder(dimension=768)
+    in_memory_qdrant.create_collection("test_missing_col", vectors_config=VectorParams(size=768, distance=Distance.COSINE))
+    in_memory_qdrant.upsert(collection_name="test_missing_col",
+                            points=[PointStruct(id=str(uuid.uuid4()), vector=[0.1] * 768, payload={"chunk_id": "legacy_1"})])
+    real_upsert = in_memory_qdrant.upsert
+
+    def lossy_upsert(collection_name, points, **kw):         # the index silently drops the last point of each batch
+        return real_upsert(collection_name=collection_name, points=points[:-1], **kw)
+    monkeypatch.setattr(in_memory_qdrant, "upsert", lossy_upsert)
+
+    res = index_chunks_to_qdrant(conn=populated_db, qdrant_client=in_memory_qdrant, collection_name="test_missing_col", embedder_fn=embedder)
+
+    assert res["status"] == "RECONCILIATION_FAILED" and res["validation_passed"] is False
+    assert "Reconciliation mismatch" in res["validation_errors"][0] and "left as they are" in res["validation_errors"][0]
+
+
 # ── Test 10: Error & Retry Handling on Embedding Failure ───────────────────────
 
 def test_retry_handling_on_failure(populated_db, in_memory_qdrant):

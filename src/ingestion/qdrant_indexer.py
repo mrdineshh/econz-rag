@@ -542,10 +542,18 @@ def index_chunks_to_qdrant(
     final_count = qdrant_client.count(collection_name=target_collection).count
     result["qdrant_points_final"] = final_count
 
+    # Every PostgreSQL chunk must have exactly one point. Points whose chunk_id is NOT in PostgreSQL (the "stale" ones above) are reported
+    # and never deleted, so they are not part of the comparison: an index can legitimately hold content this pipeline does not manage
+    # (the production index holds 1,214 older PDF-derived points next to the Markdown pipeline's own). Comparing the raw totals made
+    # every run against such an index fail even though all chunks were indexed.
+    managed_final = final_count - len(stale_points)
+    result["qdrant_points_managed"] = managed_final
+
     if not dry_run:
-        if final_count != total_pg_chunks:
+        if managed_final != total_pg_chunks:
+            extra = f", plus {len(stale_points)} other point(s) not in PostgreSQL that were left as they are" if stale_points else ""
             result["validation_errors"].append(
-                f"Reconciliation mismatch: PostgreSQL has {total_pg_chunks} chunks, Qdrant has {final_count} points"
+                f"Reconciliation mismatch: PostgreSQL has {total_pg_chunks} chunks, Qdrant has {managed_final} points for them{extra}"
             )
 
     if result["validation_errors"]:

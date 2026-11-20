@@ -73,9 +73,16 @@ def source_docs(resp) -> list:
     return sorted({i.document_id for i in pkg.items if i.chunk_id in used})
 
 
-def check_turn(resp, expect: dict) -> list:
+def check_turn(resp, expect: dict, seconds: float = 0.0) -> list:
     from src.generation.render_markdown import is_generated_use_case
     problems = []
+    trace = getattr(resp, "trace", None) or {}
+    for key, actual, label in (("max_llm_calls", trace.get("llm_calls"), "model calls"),
+                               ("max_tokens_in", trace.get("tokens_in"), "input tokens"),
+                               ("max_tokens_out", trace.get("tokens_out"), "output tokens"),
+                               ("max_seconds", seconds, "seconds")):
+        if key in expect and actual is not None and actual > expect[key]:
+            problems.append(f"performance: {actual} {label} is over the limit of {expect[key]}")
     outcome = classify(resp)
     wanted = expect.get("outcome")
     if wanted:
@@ -84,6 +91,8 @@ def check_turn(resp, expect: dict) -> list:
             problems.append(f"outcome was '{outcome}', expected {wanted}")
     docs, text = source_docs(resp), answer_text(resp)
     low = text.lower()
+    if "max_source_docs" in expect and len(docs) > expect["max_source_docs"]:
+        problems.append(f"built from {len(docs)} source documents {docs}, expected at most {expect['max_source_docs']}")
     if expect.get("cites_any") and not any(d.startswith(tuple(expect["cites_any"])) for d in docs):
         problems.append(f"none of the sources {docs} start with any of {expect['cites_any']}")
     unless = expect.get("cites_any_unless_refused")
@@ -115,22 +124,60 @@ def check_turn(resp, expect: dict) -> list:
     return problems
 
 
+@contextlib.contextmanager
+def case_environment(case: dict):
+    """
+    Cases with a `setup` run against a throwaway database, never the one the machine is configured for: reviewer
+    corrections are written to it, and reviewed guidance is switched on for the case only. Everything is put back after.
+    """
+    setup = case.get("setup")
+    if not setup:
+        yield
+        return
+    import os
+    import tempfile
+    saved = {k: os.environ.get(k) for k in ("DATABASE_URL", "REVIEW_GUIDANCE")}
+    folder = tempfile.mkdtemp(prefix="econz-eval-")
+    try:
+        os.environ["DATABASE_URL"] = f"sqlite:///{Path(folder) / 'review_setup.db'}"
+        os.environ["REVIEW_GUIDANCE"] = "true"
+        from src.storage import review_store
+        from src.storage.chat_store import init_chat_tables
+        init_chat_tables()
+        for n, review in enumerate(setup.get("reviews", []), 1):
+            review_store.record_rating(f"eval-user-{n}", "eval@example.com", f"eval-session-{n}", 1, review["question"],
+                                       review.get("answer", "an earlier answer"), "badge", [], "down", review.get("reason", ""))
+            rid = review_store.list_reviews("pending")["reviews"][0]["id"]
+            review_store.set_verdict(rid, review["verdict"], review.get("note", ""), "eval@example.com")
+        yield
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        import shutil
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def run_case(case: dict, process, make_store) -> list:
     store, conv = make_store(), f"eval-{case['id']}-{uuid.uuid4().hex[:6]}"
     rows = []
-    for turn in case["turns"]:
-        buf = io.StringIO()
-        started = time.perf_counter()
-        try:
-            with contextlib.redirect_stdout(buf):
-                resp = process(turn["say"], conv, store=store)
-        except Exception as exc:                      # a crash is a failure, not a reason to stop the run
-            rows.append({"say": turn["say"][:100], "outcome": "crash", "problems": [f"crashed: {type(exc).__name__}: {exc}"], "text": "", "docs": [], "seconds": 0})
-            break
-        problems = check_turn(resp, turn.get("expect", {}))
-        rows.append({"say": turn["say"][:100], "outcome": classify(resp), "problems": problems,
-                     "text": answer_text(resp)[:700], "docs": source_docs(resp), "seconds": round(time.perf_counter() - started, 1),
-                     **turn_record(resp)})
+    with case_environment(case):
+        for turn in case["turns"]:
+            buf = io.StringIO()
+            started = time.perf_counter()
+            try:
+                with contextlib.redirect_stdout(buf):
+                    resp = process(turn["say"], conv, store=store)
+            except Exception as exc:                      # a crash is a failure, not a reason to stop the run
+                rows.append({"say": turn["say"][:100], "outcome": "crash", "problems": [f"crashed: {type(exc).__name__}: {exc}"], "text": "", "docs": [], "seconds": 0})
+                break
+            seconds = round(time.perf_counter() - started, 1)
+            problems = check_turn(resp, turn.get("expect", {}), seconds)
+            rows.append({"say": turn["say"][:100], "outcome": classify(resp), "problems": problems,
+                         "text": answer_text(resp)[:700], "docs": source_docs(resp), "seconds": seconds,
+                         **turn_record(resp)})
     return rows
 
 

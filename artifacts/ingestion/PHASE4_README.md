@@ -36,16 +36,16 @@ PostgreSQL chunks table (source of truth)
 
 | Metric | Value |
 | :--- | :--- |
-| **PostgreSQL Source Chunks** | `311` |
-| **Qdrant Points Final** | `1511` |
-| **Points Inserted** | `14` |
+| **PostgreSQL Source Chunks** | `321` |
+| **Qdrant Points Final** | `1535` |
+| **Points Inserted** | `21` |
 | **Points Updated** | `0` |
-| **Points Skipped (Unchanged)** | `297` |
+| **Points Skipped (Unchanged)** | `300` |
 | **Points Failed** | `0` |
 | **Stale Points Detected** | `1214` |
 | **Embedding Model** | `models/gemini-embedding-001` |
 | **Embedding Dimension** | `768` |
-| **Execution Status** | `DRY_RUN_PASSED` |
+| **Execution Status** | `SUCCESS` |
 | **Validation Result** | `PASSED (0 Errors)` |
 
 ---

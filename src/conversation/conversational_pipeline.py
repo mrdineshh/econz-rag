@@ -19,6 +19,7 @@ Key Invariants:
 
 from __future__ import annotations
 
+import json
 import re
 import time
 import uuid
@@ -44,6 +45,7 @@ from src.conversation.followup import (
     build_conversation_context,
     is_analysis_followup,
     is_refinement_request,
+    is_subjectless_deliverable_request,
     ordinal_reference,
     refinement_constraint,
     refinement_kind,
@@ -52,6 +54,7 @@ from src.conversation.followup import (
     word_count,
     previous_answer_turn,
 )
+from src.storage.deliverable_quota import DeliverableQuotaExceeded
 from src.conversation.query_rewriter import rewrite_user_query
 from src.conversation.query_understanding_agent import understand_query, QueryCategory
 from src.generation.grounded_generation_pipeline import (
@@ -70,7 +73,7 @@ from src.attachments.evidence import (
     is_pasted_material,
     merge_attachments,
 )
-from src.generation.capability_ideas import IDEAS_INTENT, find_capability_evidence, ideas_query
+from src.generation.capability_ideas import IDEAS_INTENT, find_capability_evidence, ideas_query, related_cases
 from src.generation.proposal import PROPOSAL_DELIVERABLE_RULES, mark_as_proposal
 from src.generation.render_markdown import is_generated_use_case, render_sections_markdown
 from src.generation.review_guidance import applicable_lessons, corrections_of, guidance_for, mandatory_guidance
@@ -80,6 +83,7 @@ from src.generation.scope_gate import (
     keep_relevant,
     needs_scope_check,
     out_of_scope_response as scope_out_of_scope_response,
+    wants_new_use_case,
     wants_related_use_cases,
 )
 from src.retrieval.evidence_from_ids import build_evidence_package
@@ -112,6 +116,91 @@ def _rebuild_evidence(ids: List[str], query: str, state: ConversationState):
     return build_evidence_package(ids, query=query)
 
 
+# A verb plus the thing: "create a presentation", "make a deck", "draft an email", "turn it into a one-pager".
+_ASKS_FOR_A_DELIVERABLE_RE = re.compile(
+    r"\b(make|create|generate|build|draft|prepare|write|produce|give me|turn\b[^.?!]{0,12}\binto)\b[^.?!]{0,40}?"
+    r"\b(deck|presentation|ppt|pptx|slides?|e-?mail|document|doc|one[- ]?pager|pitch|report|proposal)\b", re.I)
+
+
+def _is_deliverable_turn(turn) -> bool:
+    """True when the turn's answer is the stub that stands for a deck / email / document ("Your presentation is ready.")."""
+    g = getattr(turn, "grounded_response", None)
+    sections = getattr(g, "sections", None) or []
+    return bool(sections) and getattr(sections[0], "label", "") == "Deliverable"
+
+
+_MAX_KEPT_DELIVERABLE_CHARS = 60_000      # the same bound the revise endpoint puts on a draft
+
+
+def _remembered(state: ConversationState) -> Dict[str, Any]:
+    """The structured context kept across turns (see _remember_context); {} when there is none yet."""
+    return dict((state.metadata or {}).get("context") or {})
+
+
+def _remember_context(
+    state: ConversationState, resolved_query: ResolvedQuery, user_query: str, *, pointed_label: str = "",
+    pointed_index: Optional[int] = None, grounded: Any = None, deliverable_types: Optional[List[str]] = None,
+    requested_columns: Optional[List[str]] = None, excluded_types: Optional[List[str]] = None, proposal: bool = False,
+    deliverable_contents: Optional[Dict[str, Any]] = None,
+) -> None:
+    """
+    What the conversation is about, kept as structure instead of re-read from text: the industry, the use case, the item the
+    user picked from a list, the deliverable made, the last instruction, formatting constraints and exclusions, and the
+    evidence the last answer used. A new topic starts a fresh context, so nothing from an unrelated conversation is carried over.
+    """
+    ctx = _remembered(state)
+    topic = (resolved_query.standalone_query or "").strip()
+    same_topic = bool(ctx.get("topic")) and resolved_query.turn_intent == TurnIntent.CONTINUE_PREVIOUS
+    if not same_topic:
+        ctx = {}
+    ctx["topic"] = topic or ctx.get("topic", "")
+    if resolved_query.active_domains:
+        ctx["industry"] = resolved_query.active_domains[0]
+    sections = [s for s in (getattr(grounded, "sections", None) or []) if getattr(s, "claims", None)]
+    if pointed_label:
+        ctx["selected_item"] = {"index": pointed_index, "label": pointed_label}
+        ctx["use_case"] = pointed_label
+    elif len(sections) == 1:
+        ctx["use_case"] = sections[0].label
+        ctx.pop("selected_item", None)
+    elif len(sections) > 1:
+        ctx["list_items"] = [s.label for s in sections][:30]
+        ctx.pop("selected_item", None)
+    if deliverable_types:
+        ctx["deliverable"] = {"types": list(deliverable_types), "topic": ctx["topic"], "proposal": bool(proposal)}
+        # The finished content itself, so "change slide 3" / "make the email shorter" edits THAT draft instead of writing a new one.
+        _kept = {k: v for k, v in (deliverable_contents or {}).items() if isinstance(v, dict) and v}
+        if _kept and len(json.dumps(_kept, default=str)) <= _MAX_KEPT_DELIVERABLE_CHARS:
+            ctx["deliverable"]["contents"] = _kept
+    ctx["last_instruction"] = (user_query or "")[:500]
+    if requested_columns:
+        ctx["requested_columns"] = list(requested_columns)
+    if excluded_types:
+        ctx["excluded_types"] = list(excluded_types)
+    if grounded is not None and getattr(grounded, "chunk_ids_used", None):
+        ctx["evidence_chunk_ids"] = list(grounded.chunk_ids_used)[:40]
+    ctx["updated_turn"] = state.turns[-1].turn_id if state.turns else 0
+    state.metadata = {**(state.metadata or {}), "context": ctx}
+
+
+def _may_refer_back(user_query: str, state: ConversationState) -> bool:
+    """A SHORT message after an answer can be a follow-up; a fresh long question is not worth a second reading."""
+    return previous_answer_turn(state) is not None and not state.pending_email and word_count(user_query) <= 15
+
+
+def _read_in_context(user_query: str, state: ConversationState):
+    """The turn reader's reading when it is available AND confident; None otherwise (then nothing changes)."""
+    try:
+        from src.conversation import turn_reader
+        reading = turn_reader.read_turn(user_query, turn_reader.conversation_digest(state))
+    except Exception as exc:
+        print(f"[conversation_turn] turn reader unavailable ({type(exc).__name__}: {exc})")
+        return None
+    if reading.error or reading.confidence < cfg.ROUTING_READER_MIN_CONFIDENCE:
+        return None
+    return reading
+
+
 def _try_refine_turn(
     user_query: str,
     state: ConversationState,
@@ -119,6 +208,7 @@ def _try_refine_turn(
     store: BaseConversationStore,
     start_time: float,
     stage: Callable[[str, str], None],
+    reading: Any = None,
 ) -> Optional[ConversationResponse]:
     """
     "Explain that briefly", "summarise it for a CFO", "give me an example": the user wants the
@@ -132,16 +222,37 @@ def _try_refine_turn(
     prev = previous_answer_turn(state)
     if prev is None:
         return None
+    if _is_deliverable_turn(prev):
+        # The last "answer" is the stub for a deck / email / document: there is no text to rework. A request about it
+        # (shorter, another audience ...) is a revision of the deliverable, handled by the deliverable path.
+        return None
+    if _ASKS_FOR_A_DELIVERABLE_RE.search(user_query):
+        # "Create a presentation on the second one" points at an item, but it asks for a DECK, not for more text about it:
+        # the deliverable path builds it (from that item's own evidence).
+        return None
     prior_standalone = prev.resolved_query.standalone_query or ""
     pointed = None
     _ord = ordinal_reference(user_query)
     if _ord is not None:
         pointed = section_for_ordinal(prev, _ord)
+    if pointed is None and reading is not None and reading.act == "detail" and reading.item_index:
+        pointed = section_for_ordinal(prev, reading.item_index)        # the model worked out which item ("the quick one")
     if pointed is None:
         pointed = section_for_mention(prev, user_query)       # named by its title instead of its position
     _prior_blob = f"{assistant_text_of(prev, 3000)} {prior_standalone}"
-    if pointed is None and not (is_refinement_request(user_query, _prior_blob) or is_analysis_followup(user_query, _prior_blob)):
+    _reader_says_follow_up = reading is not None and reading.act in ("rework", "detail", "analysis")
+    if pointed is None and not (_reader_says_follow_up or is_refinement_request(user_query, _prior_blob)
+                                or is_analysis_followup(user_query, _prior_blob)):
         return None
+
+    def _kind() -> str:
+        """What kind of rework: the keyword rules first; the reader's reading fills in what they cannot tell."""
+        kind = refinement_kind(user_query)
+        if kind != "other" or reading is None:
+            return kind
+        if reading.act == "analysis":
+            return "analysis"
+        return {"short": "shorter", "long": "longer"}.get(reading.length or "", "other")
 
     # "tell me more about the second one": work from that item's own evidence, not the whole answer's.
     ask = user_query
@@ -158,7 +269,7 @@ def _try_refine_turn(
         prior_standalone = pointed.label
 
     # (Related library chunks are not added to an answer built from the user's own file: they are unrelated to it.)
-    if refinement_kind(user_query) == "longer" and not any(i.startswith("ATT-") for i in ids):
+    if _kind() == "longer" and not any(i.startswith("ATT-") for i in ids):
         # Elaborating needs MORE material than the first answer used: add the best-matching related chunks
         # (same industry scope) so the longer answer is richer and still fully sourced.
         try:
@@ -184,7 +295,7 @@ def _try_refine_turn(
         return None
 
     stage("generating", "Reworking my previous answer")
-    kind = refinement_kind(user_query)
+    kind = _kind()
     prev_words = word_count(assistant_text_of(prev, 6000))
 
     def _answer_words(g) -> int:
@@ -217,6 +328,7 @@ def _try_refine_turn(
     _inherited = {"generated": is_generated_use_case(prev.grounded_response)}
     if getattr(prev.grounded_response, "intent", "") == IDEAS_INTENT:
         _inherited["intent"] = IDEAS_INTENT
+        _inherited["related_cases"] = list(getattr(prev.grounded_response, "related_cases", None) or [])   # still related to the same cases
     grounded = grounded.model_copy(update=_inherited)
 
     plan = getattr(prev.resolved_query, "retrieval_plan", None)
@@ -244,6 +356,12 @@ def _try_refine_turn(
     ))
     state.last_chunk_ids = grounded.chunk_ids_used or list(prev.grounded_response.chunk_ids_used)
     state.last_turn_intent = TurnIntent.CONTINUE_PREVIOUS
+    _pointed_index = None
+    if pointed is not None:
+        _labels = [s.label for s in prev.grounded_response.sections if s.claims]
+        _pointed_index = (_labels.index(pointed.label) + 1) if pointed.label in _labels else None
+    _remember_context(state, resolved, user_query, pointed_label=(pointed.label if pointed is not None else ""),
+                      pointed_index=_pointed_index, grounded=grounded)
     store.save_state(state)
     return ConversationResponse(
         conversation_id=conv_id,
@@ -299,9 +417,14 @@ def process_conversation_turn(
     cancel_event: Optional[Any] = None,
     sender: Optional[Dict[str, str]] = None,
     attachments: Optional[List[Dict[str, str]]] = None,
+    quota: Optional[Any] = None,
 ) -> ConversationResponse:
     """
     Executes a single conversational turn (see _process_conversation_turn_unlocked).
+
+    `quota` (optional): the user's daily allowance of new presentations and documents (src/storage/deliverable_quota.UserQuota).
+    A NEW one takes a slot before any model call and raises DeliverableQuotaExceeded when none is left; an edit to the deliverable just
+    made is free.
 
     Turns of the SAME conversation are serialised: the turn reads the stored state, works for
     seconds, then writes it back, so two concurrent requests would otherwise lose one turn.
@@ -331,6 +454,7 @@ def process_conversation_turn(
                 cancel_event=cancel_event,
                 sender=sender,
                 attachments=attachments,
+                quota=quota,
             )
         _finish_shadow_reading(shadow, user_query, response)
         return response
@@ -411,6 +535,7 @@ def _process_conversation_turn_unlocked(
     cancel_event: Optional[Any] = None,
     sender: Optional[Dict[str, str]] = None,
     attachments: Optional[List[Dict[str, str]]] = None,
+    quota: Optional[Any] = None,
 ) -> ConversationResponse:
     """
     Executes a single conversational turn in a multi-turn interaction.
@@ -486,11 +611,45 @@ def _process_conversation_turn_unlocked(
         # follow-ups ("make it shorter", "now a one-pager on this") are built from it too.
         state.metadata = {**(state.metadata or {}), "attachments": [dict(a) for a in attachments]}
 
+    # ── Step 1a++: "Prepare a sales pitch" right after a use-case answer is about THAT use case ──────
+    # A request for a pitch / email / deck that names no topic of its own, right after an answer, can only mean "about that".
+    # Searched as the literal words, "sales pitch use cases" finds the AI Sales Research Assistant and the pitch is written about
+    # selling, not about the use case just discussed. Said as "...for this use case" it takes the existing path that carries the
+    # topic and keeps the evidence the answer used.
+    if not _fresh_attachments:
+        _just_answered = previous_answer_turn(state)
+        _just_answered_sections = [s for s in (getattr(getattr(_just_answered, "grounded_response", None), "sections", None) or [])
+                                   if getattr(s, "claims", None)]
+        if _just_answered_sections and is_subjectless_deliverable_request(user_query) and not _REFERS_BACK_RE.search(user_query):
+            _core = re.sub(r"\s+use[\s-]?cases?\s*$", "", user_query.strip().rstrip(".!? "), flags=re.I)
+            print(f"[conversation_turn] a request with no topic of its own, after an answer: read as '{_core} for this use case'")
+            user_query = f"{_core} for this use case"
+
     # ── Step 1b: refinement of the previous answer ("explain that briefly") ──────
     # (not when something was just attached: that is new material, not a change to the last answer)
     _refined = None if _fresh_attachments else _try_refine_turn(user_query, state, conv_id, active_store, start_time, _stage)
     if _refined is not None:
         return _refined
+
+    # A second opinion for a SHORT message after an answer, where the keyword rules for follow-ups found nothing. The
+    # model-based turn reader reads it with the conversation (measured on eval/understanding_gold.json: 38/38 against 33/36 for
+    # the routing alone). It acts only when confident; otherwise, or on any failure, the steps below run exactly as before.
+    _reading = None
+    _deliverable_revision = False
+    _last_deliverable = _remembered(state).get("deliverable") if _is_deliverable_turn(previous_answer_turn(state)) else None
+    if not _fresh_attachments and cfg.ROUTING_READER and _may_refer_back(user_query, state):
+        _stage("understanding", "Reading your message in context")
+        _reading = _read_in_context(user_query, state)
+        if _reading is not None and _reading.act in ("rework", "detail", "analysis") and not _last_deliverable:
+            _refined = _try_refine_turn(user_query, state, conv_id, active_store, start_time, _stage, reading=_reading)
+            if _refined is not None:
+                return _refined
+    if _last_deliverable and not _fresh_attachments:
+        # "Make it more suitable for a plant manager" / "shorter" right after a deck: change the DECK, not its stub text.
+        _prev_for_rule = previous_answer_turn(state)
+        _revision_by_rules = is_refinement_request(user_query, f"{assistant_text_of(_prev_for_rule, 3000)}")
+        _revision_by_reader = _reading is not None and _reading.act == "rework"
+        _deliverable_revision = bool(_revision_by_rules or _revision_by_reader)
 
     # A short follow-up that points back ("tell me more about it", "a one-pager on this") keeps working
     # from the material attached earlier. A fresh question that points at nothing does not.
@@ -545,6 +704,31 @@ def _process_conversation_turn_unlocked(
             chat_response="", confidence=0.5,
         )
 
+    # The turn reader's confident reading corrects what the understanding step missed on a follow-up: a revision of the last
+    # deck / email / document, or a request for one ("make it a pitch for the CFO") that was read as a plain question.
+    _deliverable_categories = (QueryCategory.DELIVERABLE, QueryCategory.DELIVERABLE_FOLLOWUP)
+    if _understanding.category not in _deliverable_categories and not _att_items:
+        from dataclasses import replace as _replace_reading
+        if _deliverable_revision:
+            _types = list((_last_deliverable or {}).get("types") or []) or ["PRESENTATION"]
+            _topic = (_last_deliverable or {}).get("topic") or _prior_standalone or _understanding.standalone_query
+            print(f"[conversation_turn] a change to the last deliverable ({_types}): {_understanding.category.value} -> DELIVERABLE_FOLLOWUP")
+            _understanding = _replace_reading(
+                _understanding, category=QueryCategory.DELIVERABLE_FOLLOWUP, standalone_query=_topic,
+                deliverable_type=_types[0], deliverable_types=_types, chat_response="",
+                confidence=max(_understanding.confidence, _reading.confidence if _reading else 0.8),
+                source="turn_reader" if _reading else "rules",
+            )
+        elif _reading is not None and _reading.act == "deliverable" and _reading.deliverables:
+            print(f"[conversation_turn] the reader sees a request for {_reading.deliverables}: {_understanding.category.value} -> DELIVERABLE")
+            _understanding = _replace_reading(
+                _understanding,
+                category=QueryCategory.DELIVERABLE_FOLLOWUP if _prior_standalone else QueryCategory.DELIVERABLE,
+                standalone_query=_reading.standalone_query or _prior_standalone or _understanding.standalone_query,
+                deliverable_type=_reading.deliverables[0], deliverable_types=list(_reading.deliverables), chat_response="",
+                confidence=max(_understanding.confidence, _reading.confidence), source="turn_reader",
+            )
+
     # Pasted material is full of words like "brief" or "proposal". Unless the person asks for a deck, email or document
     # in their own words, it is a request to work with the material, not to produce a deliverable.
     if _pasted and _understanding.category in (QueryCategory.DELIVERABLE, QueryCategory.DELIVERABLE_FOLLOWUP) \
@@ -563,7 +747,8 @@ def _process_conversation_turn_unlocked(
 
         # Build conversation history for stateful CHAT responses
         chat_history = []
-        if cfg.ENABLE_CHAT_HISTORY:
+        # A fixed answer (small talk, "what can you do") is used as written, not re-written by the model from history.
+        if cfg.ENABLE_CHAT_HISTORY and getattr(_understanding, "source", "") not in ("capability_question",):
             for t in state.turns[-cfg.CHAT_HISTORY_WINDOW:]:
                 asst_text = assistant_text_of(t, cfg.HISTORY_MAX_CHARS_PER_TURN)
                 chat_history.append({
@@ -782,6 +967,17 @@ def _process_conversation_turn_unlocked(
         except Exception as _e:
             print(f"[conversation_turn] Deliverable wiring warning: {_e}")
 
+    # A question about the KINDS of material the library holds ("what types of emails can be written") was decided in
+    # understanding to be a library lookup. The words "email" / "pitch" in it must not make the rewriter or the director read
+    # it as a request to draft one (that produced the recipient form and "Your pitch is ready").
+    if getattr(_understanding, "source", "") == "capability_question_library" and resolved_query.retrieval_plan is not None:
+        from src.generation.content_agent.models import DeliverableType as _DT, DeliverableIntent as _DI
+        resolved_query.retrieval_plan.deliverable_intent = _DI(
+            deliverable_type=_DT.NONE, deliverable_types=[], deliverable_confidence=1.0, clarification_needed=False,
+            excluded_types=[], original_user_instruction=user_query, requested_columns=[],
+        )
+        resolved_query = resolved_query.model_copy(update={"is_clarification_needed": False, "clarification_prompt": None})
+
     # ── Step 3: Handle Explicit Context Reset ─────────────────────────────────
     if resolved_query.is_context_reset:
         # Clear prior turns and prior context
@@ -967,19 +1163,37 @@ def _process_conversation_turn_unlocked(
     _evidence_vetted = False      # the evidence is the previous answer's (already checked), not a fresh search
     _wants_deliverable =getattr(getattr(plan, "deliverable_intent", None), "has_deliverable", False)
     _prev_for_deliverable = previous_answer_turn(state) if _wants_deliverable else None
+    # (The stub answer of a deck is all "derived", so its own status says nothing: a deck is a proposal only if it was made as one.)
     _prev_is_proposal = bool(_prev_for_deliverable is not None and (
-        is_generated_use_case(_prev_for_deliverable.grounded_response)
+        (bool((_last_deliverable or {}).get("proposal")) if _is_deliverable_turn(_prev_for_deliverable)
+         else is_generated_use_case(_prev_for_deliverable.grounded_response))
         or any(i.startswith("ATT-") for i in _prev_for_deliverable.grounded_response.chunk_ids_used)
     ))
+    # "Create a presentation on the second one" / on an item named by its title: the deck is about THAT item, so it is built
+    # from that item's own evidence and the choice is remembered (not the whole list's evidence plus a fresh search).
+    _pointed_for_deliverable = None
+    if _wants_deliverable and _prev_for_deliverable is not None and not _is_deliverable_turn(_prev_for_deliverable):
+        _ordinal_asked = ordinal_reference(user_query)
+        _pointed_for_deliverable = (
+            section_for_ordinal(_prev_for_deliverable, _ordinal_asked) if _ordinal_asked is not None else None
+        ) or section_for_mention(_prev_for_deliverable, user_query, require_verb=False)
     if _wants_deliverable and (
         _REFERS_BACK_RE.search(user_query)
         or (_prev_is_proposal and resolved_query.turn_intent == TurnIntent.CONTINUE_PREVIOUS)
+        or _deliverable_revision
+        or _pointed_for_deliverable is not None
     ):
         _prev = _prev_for_deliverable
         if _prev is not None:
             try:
                 _prev_ids = list(_prev.grounded_response.chunk_ids_used)
+                if _pointed_for_deliverable is not None:
+                    _own_ids = [c for cl in _pointed_for_deliverable.claims for c in (cl.chunk_ids or [])]
+                    _prev_ids = list(dict.fromkeys(_own_ids)) or _prev_ids
+                    resolved_query = resolved_query.model_copy(update={"standalone_query": _pointed_for_deliverable.label})
                 _new_ids = [i.chunk_id for i in evidence_pkg.items if i.chunk_id not in _prev_ids]
+                if _pointed_for_deliverable is not None or _deliverable_revision:
+                    _new_ids = []          # about that one item / the same deck: nothing from a fresh search is added
                 if _prev_is_proposal:
                     _new_ids = []      # a proposal or the user's own file: add no unrelated library chunks
                     _proposal_basis = True
@@ -1039,6 +1253,7 @@ def _process_conversation_turn_unlocked(
     # are exempt (their evidence was already vetted).
     _scope_refusal = None
     _ideas_mode = False        # True: the answer is IDEAS built from capabilities, not a use case from the library
+    _ideas_related: list = []  # the library cases those ideas were related to (title, industry, the job each would do)
     _gen_query = resolved_query.standalone_query     # what the answer is written to (ideas add the capability mapping)
     _plan_deliverable = getattr(getattr(plan, "deliverable_intent", None), "has_deliverable", False)
     if _att_items:
@@ -1048,17 +1263,27 @@ def _process_conversation_turn_unlocked(
         _kept_library_docs: set = set()
         _asked_text = " ".join([t.user_query for t in state.turns[-2:]] + [condensed_request(user_query)])
         _asked_related = wants_related_use_cases(_asked_text)
+        # "Create a use case around this": the system does not write a new use case from material. It looks for what the library already
+        # holds that relates to the material (use cases, then capabilities), exactly as for "find me a relevant use case".
+        _asked_create = wants_new_use_case(condensed_request(user_query))
+        _asked_related = _asked_related or _asked_create
         _scope = None
         if evidence_pkg.final_count > 0:
             _stage("checking", "Checking which library content relates to your material")
+            # A request to create a use case is checked as "which existing library content relates to this material" (what is
+            # carried out), not as "is a NEW use case covered", which the word "create" makes the check answer "no" to.
+            _scope_ask = ("find existing use cases relevant to this material"
+                          if (_asked_create and not wants_related_use_cases(_asked_text)) else resolved_query.standalone_query)
             _scope = check_scope(
-                resolved_query.standalone_query, evidence_pkg.items, context=attachment_digest(attachments),
+                _scope_ask, evidence_pkg.items, context=attachment_digest(attachments),
             )
             print(f"[conversation_turn] scope gate (with attachments): {_scope.verdict} | {_scope.reasoning}")
             # Only content that directly covers the material is kept. "Adjacent" library text is dropped here:
             # beside the user's own subject it gets pasted in with its original wording and misapplied.
             if _scope.verdict == "COVERED":
                 _kept_library_docs = set(_scope.relevant_doc_ids)
+                if _asked_create:
+                    _ideas_mode = True          # shown as ideas from what the library holds (labelled, with the related cases), not as a use case
             elif _scope.verdict == "ADJACENT" and _scope.relevant_doc_ids and _asked_related:
                 # "Find me a relevant use case" for the user's material: the library's use cases for the same kind of
                 # setting (for example universities for a campus programme) are exactly what was asked for. They are
@@ -1069,9 +1294,13 @@ def _process_conversation_turn_unlocked(
             # They asked for relevant use cases and no document is about their subject: look for capabilities Econz
             # has that could serve what their material is about. Without this the answer was a summary of their own text.
             _stage("searching", "Looking for existing capabilities that could apply")
+            # "Create a use case around this" is searched exactly like "find me relevant use cases for this": the word "create" must not
+            # make the check stricter (measured: the same material found ideas when asked to find, and nothing when asked to create).
+            _cap_ask = ("find me existing use cases and capabilities that are relevant to this material"
+                        if (_asked_create and not wants_related_use_cases(_asked_text)) else _asked_text)
             _cap_pkg, _cap_match = find_capability_evidence(
                 f"The user shared this material: {attachment_digest(attachments, limit=700)}\n"
-                f"The user asked: {_asked_text}",
+                f"The user asked: {_cap_ask}",
                 search=lambda q: retrieve_evidence(
                     query=q, filters=None, top_k=30, top_n=5, plan=None, retrieval_mode="SEMANTIC",
                     completeness_required=False, embedder_fn=embedder_fn, reranker=reranker,
@@ -1081,6 +1310,7 @@ def _process_conversation_turn_unlocked(
             if _cap_pkg is not None:
                 evidence_pkg, _kept_library_docs, _ideas_mode = _cap_pkg, set(_cap_match.relevant_doc_ids), True
                 _gen_query = ideas_query(resolved_query.standalone_query, _cap_pkg, _cap_match)
+                _ideas_related = related_cases(_cap_match, _cap_pkg)
             else:
                 # Nothing relates: say so. Never answer "find relevant use cases" with a summary of their own text.
                 _scope_refusal = scope_out_of_scope_response(
@@ -1088,6 +1318,13 @@ def _process_conversation_turn_unlocked(
                     _scope or ScopeVerdict("NONE", reasoning="no related library content"),
                     message=cfg.MATERIAL_NO_RELATED_MESSAGE,
                 )
+        elif _asked_create and not _kept_library_docs:
+            # (the capability search is switched off) there is nothing to relate the material to, and no use case is written from it
+            _scope_refusal = scope_out_of_scope_response(
+                resolved_query.standalone_query,
+                _scope or ScopeVerdict("NONE", reasoning="no related library content"),
+                message=cfg.MATERIAL_NO_RELATED_MESSAGE,
+            )
         evidence_pkg = merge_attachments(evidence_pkg, _att_items, _kept_library_docs)
         print(
             f"[conversation_turn] evidence = {len(_att_items)} attachment chunk(s) + "
@@ -1140,6 +1377,7 @@ def _process_conversation_turn_unlocked(
             if _ideas_pkg is not None:
                 evidence_pkg, _ideas_mode = _ideas_pkg, True
                 _gen_query = ideas_query(resolved_query.standalone_query, _ideas_pkg, _capabilities)
+                _ideas_related = related_cases(_capabilities, _ideas_pkg)
             elif cfg.CAPABILITY_IDEAS and _capabilities.verdict == "UNCLEAR":
                 # a topic was named but no goal: ask what to achieve (ideas would need a made-up need)
                 _scope_refusal = scope_out_of_scope_response(
@@ -1261,20 +1499,44 @@ def _process_conversation_turn_unlocked(
                 if cancel_event is not None and cancel_event.is_set():
                     raise GenerationCancelled()   # don't keep spending LLM calls for a gone client
                 template = TemplateResolver.resolve(dtype, industry)
-                deliverable = run_content_agent(
-                    deliverable_type=dtype,
-                    generation_view=gen_view,
-                    lineage_view=lineage_view,
-                    template=template,
-                    query=resolved_query.standalone_query,
-                    industry=industry,
-                    audience="",
-                    original_user_instruction=_original_instruction,
-                    requested_columns=_requested_columns,
-                    conversation_context=build_conversation_context(state, max_turns=4, answer_chars=700),
-                    email_details=email_details,
-                    sender=sender,
-                )
+                # A change to the deck / email / document just made ("change slide 3", "make the email shorter") edits THAT
+                # draft: everything the user did not mention stays as it was. Without the saved draft it is written afresh.
+                _draft = ((_last_deliverable or {}).get("contents") or {}).get(_visible_type(dtype).value) if _deliverable_revision else None
+                if _draft:
+                    from src.generation.content_agent.agent import ContentAgent
+                    print(f"[conversation_turn] revising the {dtype.value} just made instead of writing a new one")
+                    deliverable = ContentAgent.revise_deliverable(
+                        deliverable_type=dtype, generation_view=gen_view, template=template, industry=industry, audience="",
+                        instruction=user_query, current_content=_draft,
+                        original_request=(_last_deliverable or {}).get("topic") or resolved_query.standalone_query,
+                        cancel_event=cancel_event,
+                    )
+                else:
+                    # A NEW presentation or document takes one slot of the user's daily allowance, before any model call is spent on it
+                    # (DeliverableQuotaExceeded is not caught here: the caller tells the user). Asking the same request again holds
+                    # the slot already. A build that fails gives its slot back.
+                    _slot = quota.claim(dtype.value, user_query) if quota is not None else None
+                    try:
+                        deliverable = run_content_agent(
+                            deliverable_type=dtype,
+                            generation_view=gen_view,
+                            lineage_view=lineage_view,
+                            template=template,
+                            query=resolved_query.standalone_query,
+                            industry=industry,
+                            audience="",
+                            original_user_instruction=_original_instruction,
+                            requested_columns=_requested_columns,
+                            conversation_context=build_conversation_context(state, max_turns=4, answer_chars=700),
+                            email_details=email_details,
+                            sender=sender,
+                        )
+                    except BaseException:
+                        if quota is not None:
+                            quota.release(_slot)
+                        raise
+                    if getattr(deliverable, "validation_status", "") != "PASS" and quota is not None:
+                        quota.release(_slot)
                 # Fail-closed: surface validation errors to the frontend rather
                 # than silently discarding or exposing invalid content.
                 if deliverable.validation_status == "PASS":
@@ -1298,7 +1560,7 @@ def _process_conversation_turn_unlocked(
                         validation_issues=deliverable.validation_issues,
                     ))
 
-        except GenerationCancelled:
+        except (GenerationCancelled, DeliverableQuotaExceeded):
             raise
         except Exception as exc:
             import traceback
@@ -1450,17 +1712,44 @@ def _process_conversation_turn_unlocked(
                 "surfacing LIMITATION response."
             )
 
+    # No use-case creation. The order is: the exact use case in the library, else ideas from capabilities the library really has, else
+    # out of scope. A fresh answer that COMPOSED a use case (a synthesis, or mostly reasoned beyond its evidence) is none of those: it
+    # would show something that is not in the library as if it were, so it is not shown. (Deliverables, reworks and the user's own
+    # attached material are handled elsewhere.)
+    if (not _ideas_mode and _scope_refusal is None and not deliverables and not _att_items
+            and not grounded_resp.error and not grounded_resp.out_of_scope and grounded_resp.sections
+            and getattr(grounded_resp, "generated", None) is None and is_generated_use_case(grounded_resp)):
+        print(f"[conversation_turn] the answer composed a use case ({grounded_resp.intent}); out of scope instead.")
+        grounded_resp = scope_out_of_scope_response(
+            resolved_query.standalone_query, ScopeVerdict("NONE", reasoning="The answer would have composed a use case that is not in the library."),
+        )
+
     # Ideas from existing capabilities: an answer that cites nothing means the model found no capability that
     # really fits (or the call failed), so decline exactly as if no capability had been found. Otherwise mark
     # the answer as ideas, so it is labelled as such and recorded as a gap in the library.
     if _ideas_mode and _scope_refusal is None and not grounded_resp.error and not grounded_resp.out_of_scope:
         if grounded_resp.chunk_ids_used and grounded_resp.sections:
-            grounded_resp = grounded_resp.model_copy(update={"intent": IDEAS_INTENT})
+            grounded_resp = grounded_resp.model_copy(update={"intent": IDEAS_INTENT, "related_cases": _ideas_related})
         else:
             print("[conversation_turn] ideas: the answer cited no capability; declining instead.")
             grounded_resp = scope_out_of_scope_response(
                 resolved_query.standalone_query, ScopeVerdict("NONE", reasoning="No capability genuinely fits."),
             )
+
+    # A follow-up that finds out what the user is after. The writer normally supplies one from the answer itself; when it wrote nothing
+    # or only "Would you like to know more?", one short discovery question is asked instead, a different one each time.
+    _asked_dim = ""
+    try:
+        from src.conversation import discovery as _discovery
+        if (_discovery.eligible(grounded_resp, source=getattr(_understanding, "source", ""), has_deliverables=bool(deliverables),
+                                has_attachments=bool(_att_items))
+                and not (getattr(grounded_resp, "follow_up", "") or "").strip()):
+            _asked_dim, _question = _discovery.next_question(state, grounded_resp)
+            if _question:
+                grounded_resp = grounded_resp.model_copy(update={"follow_up": _question})
+    except Exception as _disc_exc:                     # a follow-up is a convenience: it never stops an answer
+        _asked_dim = ""
+        print(f"[conversation_turn] discovery follow-up skipped ({type(_disc_exc).__name__}: {_disc_exc})")
 
     # A cancelled turn must not become part of the conversation state.
     if cancel_event is not None and cancel_event.is_set():
@@ -1489,6 +1778,27 @@ def _process_conversation_turn_unlocked(
         state.metadata["list_paging"] = _list_paging
     else:
         state.metadata.pop("list_paging", None)
+
+    # What this turn established, kept as structure for the next one (the industry, the use case, the item picked, the
+    # deck made and what was asked for it). A new topic starts a new context.
+    try:
+        _made = [d.type.value for d in deliverables if getattr(d, "validation_status", "") == "PASS"]
+        _labels_before = [s.label for s in _prev_for_deliverable.grounded_response.sections if s.claims] if _prev_for_deliverable is not None else []
+        _picked_index = (_labels_before.index(_pointed_for_deliverable.label) + 1
+                         if _pointed_for_deliverable is not None and _pointed_for_deliverable.label in _labels_before else None)
+        _intent_obj = getattr(plan, "deliverable_intent", None)
+        _remember_context(
+            state, resolved_query, user_query,
+            pointed_label=(_pointed_for_deliverable.label if _pointed_for_deliverable is not None else ""), pointed_index=_picked_index,
+            grounded=grounded_resp, deliverable_types=_made or None, proposal=bool(_proposal_basis and _made),
+            deliverable_contents={d.type.value: d.content for d in deliverables if getattr(d, "validation_status", "") == "PASS"},
+            requested_columns=list(getattr(_intent_obj, "requested_columns", None) or []) or None,
+            excluded_types=[t.value for t in (getattr(_intent_obj, "excluded_types", None) or [])] or None,
+        )
+        from src.conversation import discovery as _discovery
+        _discovery.remember_asked(state, _asked_dim)       # so the next turn asks something new
+    except Exception as _ctx_exc:                      # remembering is a convenience: it never stops an answer
+        print(f"[conversation_turn] context not kept ({type(_ctx_exc).__name__}: {_ctx_exc})")
 
     active_store.save_state(state)
 

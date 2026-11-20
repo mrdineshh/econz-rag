@@ -17,7 +17,7 @@ from src.ingestion.qdrant_indexer import get_qdrant_client, get_shared_qdrant_cl
 from src.retrieval.postgres_retriever import hydrate_chunks_from_postgres
 from src.retrieval.qdrant_retriever import search_qdrant
 from src.retrieval.query_embedder import embed_query_text, embed_query_texts
-from src.retrieval.reranker import BaseReranker, PassThroughReranker, default_reranker, get_reranker
+from src.retrieval.reranker import BaseReranker, PassThroughReranker, default_reranker, get_reranker, rerank_for_queries
 from src.utils.db import get_db_connection
 
 
@@ -541,10 +541,9 @@ def retrieve_evidence_multi_query(
 
         hydrated_count = len(valid_items)
 
-        # ── Step 3: Rerank on primary (most specific) query ───────────────────
+        # ── Step 3: Rerank against ALL the queries (a chunk found by the second one is not judged by the first only) ──
         t1 = _time.perf_counter()
-        primary_q = queries[0]
-        reranked_items = active_reranker.rerank(primary_q, valid_items, top_n=None) if valid_items else []
+        reranked_items = rerank_for_queries(active_reranker, list(queries), valid_items, top_n=None) if valid_items else []
         t_rerank = (_time.perf_counter() - t1) * 1000.0
 
         # ── Step 4: Sort and slice ────────────────────────────────────────────

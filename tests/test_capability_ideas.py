@@ -262,7 +262,16 @@ def _ideas_answer(cited):
     )
 
 
-def _turn(monkeypatch, scope, found, cited=("FIN-1",), message=REQUEST, ideas_enabled=True):
+def _library_answer(cited, intent="USE_CASE_DISCOVERY", levels=("FACT", "FACT")):
+    """An answer the way the library gives it: its claims are stated by the documents."""
+    claims = [CitedClaim(text=f"Solution: statement {n}.", level=EvidenceLevel(level), chunk_ids=list(cited)) for n, level in enumerate(levels)]
+    return GroundedResponse(query=REQUEST, intent=intent, sections=[GroundedSection(label="Cloud migration", claims=claims)],
+                            is_grounded=True, out_of_scope=False, chunk_ids_used=list(cited),
+                            evidence_summary={"FACT": levels.count("FACT"), "DERIVED": levels.count("DERIVED"), "UNSUPPORTED": 0, "total": len(levels)},
+                            generation_model="fake", generation_latency_ms=1.0)
+
+
+def _turn(monkeypatch, scope, found, cited=("FIN-1",), message=REQUEST, ideas_enabled=True, answer=None):
     """One turn with a gate verdict and a capability search result. Returns (response, generate kwargs, searches)."""
     monkeypatch.setenv("CAPABILITY_IDEAS", "true" if ideas_enabled else "false")
     library = _package([_item("CLD-1", "CLD-002", "Cloud migration")])
@@ -275,7 +284,7 @@ def _turn(monkeypatch, scope, found, cited=("FIN-1",), message=REQUEST, ideas_en
 
     def generate(query, evidence_package, **kw):
         captured.update(kw, query=query, evidence=[i.chunk_id for i in evidence_package.items])
-        return _ideas_answer(list(cited))
+        return answer if answer is not None else _ideas_answer(list(cited))
 
     def capability_search(request, search):
         searches.append(request)
@@ -337,9 +346,11 @@ def test_adjacent_documents_become_ideas_too(monkeypatch):
     assert captured["evidence"] == ["CLD-1"] and searches == []                  # the gate's own documents, no second search
 
 
-def test_covered_requests_are_unchanged(monkeypatch):
-    resp, captured, searches = _turn(monkeypatch, ScopeVerdict("COVERED", relevant_doc_ids=["CLD-002"]), None)
-    assert resp.grounded_response.intent == "CROSS_DOMAIN_SYNTHESIS" and "answer_mode" not in captured and searches == []
+def test_covered_requests_are_answered_from_the_library_unchanged(monkeypatch):
+    resp, captured, searches = _turn(monkeypatch, ScopeVerdict("COVERED", relevant_doc_ids=["CLD-002"]), None,
+                                     answer=_library_answer(["CLD-1"]))
+    g = resp.grounded_response
+    assert not g.out_of_scope and g.intent == "USE_CASE_DISCOVERY" and "answer_mode" not in captured and searches == []
 
 
 def test_the_feature_can_be_switched_off(monkeypatch):
@@ -381,8 +392,28 @@ def test_ideas_are_labelled_as_ideas_and_logged_as_a_gap_in_the_library(server_m
     assert "no documented Econz use case for the topic yet" in md and "proposals rather than delivered work" in md
     assert "contact the administrator" in md
     assert "**Idea:** flag unusual patient vitals" in md and "**Capability:** Econz scores event streams" in md
-    assert "Based on existing capabilities: Real-time fraud detection." in md          # names the capability, not "Overview"
-    assert "Built from" not in md
+    assert "> - **Real-time fraud detection** (Fintech)" in md                           # names the case, not the generic heading "Overview"
+    assert "Based on existing capabilities" not in md and "Built from" not in md
 
     gaps = summary(days=1)["unanswered_questions"]                               # the administrator's "write this next" list
     assert gaps and gaps[0]["query"] == REQUEST
+    # and it is tagged as not being in the library, with who to ask
+    assert md.split("\n\n")[0].count("\n") >= 1 and "> **Not in the library.** Please contact the administrator to have it added." in md
+
+
+def test_ideas_name_the_existing_cases_they_relate_to_and_carry_the_tag_through_the_api(server_module, monkeypatch):
+    from src.conversation.conversation_models import ConversationResponse, ResolvedQuery, TurnIntent
+
+    item = _item("FIN-1", "FIN-001", "Real-time fraud detection")
+    related = [{"title": "AI Powered Fraud Detection", "source": "", "industry": "BFSI",
+                "job": "scoring event streams for anomalies could flag unusual patient vitals"}]
+    grounded = _ideas_answer(["FIN-1"]).model_copy(update={"intent": IDEAS_INTENT, "related_cases": related})
+    resolved = ResolvedQuery(original_user_query=REQUEST, standalone_query=REQUEST, turn_intent=TurnIntent.NEW_QUERY)
+    conv = ConversationResponse(conversation_id="c", turn_id=1, user_query=REQUEST, resolved_query=resolved,
+                                grounded_response=grounded, evidence_package=_package([item]))
+    monkeypatch.setattr(server_module, "process_conversation_turn", lambda **kw: conv)
+    body = TestClient(server_module.app).post("/api/generate", json={"query": REQUEST, "session_id": "s2"}).json()
+    md = body["response"]["user_facing"]["formatted_markdown"]
+    assert "> **Related existing use cases:**" in md
+    assert "> - **AI Powered Fraud Detection** (BFSI): scoring event streams for anomalies could flag unusual patient vitals" in md
+    assert md.index("Related existing use cases") < md.index("Not in the library") < md.index("**Idea:**")      # notice, cases, tag, then the ideas

@@ -1,31 +1,31 @@
 ========================================================================
   ECONZ RAG PIPELINE — PHASE 3: POSTGRESQL PERSISTENCE REPORT
 ========================================================================
-Generated At          : 2026-10-22T05:13:01.498972+00:00
-Input Manifest        : C:\Users\GCP Intern 1\RAG-LLM\artifacts\ingestion\chunk_manifest.json
-Manifest Generated At : 2026-10-22T05:11:28.850210+00:00
+Generated At          : 2026-11-18T06:44:10.993725+00:00
+Input Manifest        : C:\Users\GCPINT~1\AppData\Local\Temp\claude\1e7a851d22533eda\bfa53bab-764b-47a7-be46-9b48a65106d0\scratchpad\e2e_fix\runs\20261118_121353\chunk_manifest.json
+Manifest Generated At : 2026-11-18T06:44:02.094901+00:00
 Execution Status      : SUCCESS
 Validation Passed     : True
 Dry Run Mode          : False
 ------------------------------------------------------------------------
 RECORD RECONCILIATION SUMMARY:
 ------------------------------------------------------------------------
-  Documents Total     : 50
-    - Inserted        : 2
+  Documents Total     : 51
+    - Inserted        : 51
     - Updated         : 0
-    - Skipped         : 48
+    - Skipped         : 0
     - Failed          : 0
 
-  Sections Total      : 311
-    - Inserted        : 14
+  Sections Total      : 321
+    - Inserted        : 321
     - Updated         : 0
-    - Skipped         : 297
+    - Skipped         : 0
     - Failed          : 0
 
-  Chunks Total        : 311
-    - Inserted        : 14
+  Chunks Total        : 321
+    - Inserted        : 321
     - Updated         : 0
-    - Skipped         : 297
+    - Skipped         : 0
     - Failed          : 0
 ------------------------------------------------------------------------
 SCHEMA STRUCTURE & RELATIONSHIPS:

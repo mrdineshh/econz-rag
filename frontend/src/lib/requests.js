@@ -28,6 +28,33 @@ export function waitingToast(count, previous = null) {
   return added === 1 ? 'A new use case request is waiting for you' : `${added} new use case requests are waiting for you`;
 }
 
+const nameAndIndustry = ({ title, industry }) => (industry ? `${title} (${industry})` : title);
+
+/**
+ * What to tell a user when use cases were added to the library: their names and industries. A use case that matches something the person
+ * asked for is said first. '' when nothing is new.
+ */
+export function noticeToast(newItems = []) {
+  const items = Array.isArray(newItems) ? newItems.filter((n) => n && n.title) : [];
+  if (!items.length) return '';
+  const mine = items.filter((n) => n.asked_by_you);
+  const shown = (mine.length ? mine : items).slice(0, 2).map(nameAndIndustry).join(', ');
+  const more = (mine.length ? items.length - Math.min(mine.length, 2) : items.length - 2);
+  const tail = more > 0 ? ` and ${more} more` : '';
+  if (mine.length) {
+    return `${mine.length === 1 ? 'A use case you asked for is now in the library' : 'Use cases you asked for are now in the library'}: ${shown}${tail}`;
+  }
+  return `New in the library: ${shown}${tail}`;
+}
+
+/** "5 Dec" for the day the kept text is deleted, or '' when there is none. */
+export function keptUntil(iso) {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+}
+
 /** "Asked 3 times" / "Also asked by 2 others", or '' when it is a single, single-person request. */
 export function demandNote({ asked_count: times = 1, also_asked_by: others = 0 } = {}) {
   const parts = [];

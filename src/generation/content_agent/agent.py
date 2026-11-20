@@ -174,6 +174,130 @@ Hard rules:
 """
 
 
+# The library's four email scenarios (email_type.py). Template A is the original cold-outreach prompt above, unchanged. B, C and D
+# have their own shape, because one shape served only A: an invite never mentioned the webinar, a follow-up never knew what was
+# discussed and made up an attachment.
+_EMAIL_COMMON_RULES = """\
+- If the RECIPIENT block names a company, refer to it by name once. Never invent a recipient, client, case study, quote, percentage, saving or ROI figure.
+- Every claim about Econz or the use case must come from the Knowledge Context. Do NOT include [brackets], source IDs, headings or bullet points.
+- Everything about the call, the event or the executive comes ONLY from the RECIPIENT block. Never invent what was discussed, a date, a time, a link, a speaker or an agenda. A detail that is not provided is left out, never guessed.
+- Never say anything is attached, enclosed or being sent with this email, and never mention other clients, "similar organisations" or past projects.
+- greeting and sign_off are replaced by the system with the real recipient and sender; leave them as shown.
+"""
+
+_EMAIL_SPECS = {
+    "follow_up": {
+        "what": "a FOLLOW-UP email after a discovery call or demo, about ONE specific use case: the one in the conversation and the Knowledge Context",
+        "subject": "<8 words max. A follow-up on the call, naming the use case or topic. Not generic.>",
+        "body": ("<Three short paragraphs separated by a blank line (\\n\\n), plain text, no headings or bullets:\n"
+                 "    1. THANKS AND RECAP (1-2 sentences): thank them for the time and recap what was discussed, using ONLY the Discussed line of the RECIPIENT block. "
+                 "If it is not provided, refer only to the conversation about the use case and say nothing specific about what was said.\n"
+                 "    2. HOW WE CAN HELP (2-3 sentences): what Econz would build for that use case and the Google Cloud technologies the Knowledge Context names, "
+                 "stated as what Econz can do, never as something already sent or done.\n"
+                 "    3. NEXT STEP (1 sentence): the Agreed next step line if provided, otherwise one specific proposal such as a working session to scope a pilot.>"),
+        "cta": "<One sentence confirming the next step as a question or clear ask.>",
+        "rules": "- 80-130 words in the body in total. Warm and specific, not salesy; no clichés (\"hope this finds you well\").\n",
+    },
+    "event_invite": {
+        "what": "a short INVITATION email (a webinar, workshop or event) or a re-engagement nudge, not a sales pitch",
+        "subject": "<8 words max. Names the event or its topic from the Event line. Not generic.>",
+        "body": ("<Two or three short paragraphs separated by a blank line (\\n\\n), plain text, no headings or bullets:\n"
+                 "    1. THE INVITE (1-2 sentences): what the event is, using ONLY the Event, Date and time and Registration link lines of the RECIPIENT block. "
+                 "State only what is provided. If the date, time or link is not provided, do not guess: say you will send them, or ask them to reply for the details.\n"
+                 "    2. WHY IT IS RELEVANT (1-2 sentences): tie the event topic to one challenge or capability in the Knowledge Context for the recipient's industry.\n"
+                 "    3. ONLY if the Also mention line says they were in touch before: one light re-engagement sentence. Otherwise write just the first two "
+                 "paragraphs and NEVER suggest, hint or ask whether they have been in touch before.>"),
+        "cta": "<One sentence: register with the link if one is provided, otherwise reply to this email for the details.>",
+        "rules": "- 60-110 words in the body in total. Friendly and brief; this is an invitation, not a three-paragraph pitch.\n",
+    },
+    "exec_nurture": {
+        "what": "an EXECUTIVE-LEVEL NURTURE note: a point of view for a senior person, not a sales pitch",
+        "subject": "<8 words max. Names the topic. Not generic.>",
+        "body": ("<Two short paragraphs separated by a blank line (\\n\\n), plain text, no headings or bullets:\n"
+                 "    1. A POINT OF VIEW (2-3 sentences) on the Topic line of the RECIPIENT block (otherwise the use case in the conversation) for someone in the "
+                 "recipient's role or an executive, grounded in the Knowledge Context.\n"
+                 "    2. WHAT WE SEE (1-2 sentences): how organisations approach it with Google Cloud, only as far as the Knowledge Context supports, "
+                 "stated as a potential benefit to validate.>"),
+        "cta": "<One soft, optional sentence: an offer to share a short note or to hold a brief executive briefing. No pilot or sales-call push.>",
+        "rules": "- 80-120 words in the body in total. Thoughtful and senior in tone; no product pitch, no urgency.\n",
+    },
+}
+
+
+def _email_system(kind: str) -> str:
+    """The system prompt for a scenario; cold outreach (and an unspecified scenario) keeps the original prompt exactly."""
+    spec = _EMAIL_SPECS.get(kind)
+    if not spec:
+        return _EMAIL_SYSTEM
+    return ("You are a senior B2B sales rep at Econz, a Google Cloud Premier Partner, writing " + spec["what"] + ".\n\n"
+            "Output ONLY a JSON object with EXACTLY these fields:\n{\n"
+            '  "subject": "' + spec["subject"] + '",\n  "greeting": "Hi there,",\n  "body": "' + spec["body"] + '",\n'
+            '  "cta": "' + spec["cta"] + '",\n  "sign_off": "Best,"\n}\n\nHard rules:\n' + spec["rules"] + _EMAIL_COMMON_RULES)
+
+
+_EMAIL_DETAIL_LINES = (("recipient_name", "Name"), ("recipient_role", "Role"), ("company", "Company"), ("client_id", "Client ID"),
+                       ("discussed", "Discussed"), ("next_step", "Agreed next step"), ("event_name", "Event"),
+                       ("event_when", "Date and time"), ("event_link", "Registration link"), ("topic", "Topic"),
+                       ("notes", "Also mention"))
+
+
+# Sentences a model adds out of habit that state something the user never said. Removed after generation, whatever the prompt says.
+_INVENTED_ALWAYS = re.compile(
+    r"\b(attach\w*|enclos\w*|similar (?:institutions|organi[sz]ations|companies|clients|banks|retailers)|other (?:clients|customers)|"
+    r"I (?:talk|speak|work) (?:to|with)\b|(?:our|my) past (?:projects|work with))", re.I)
+_INVENTED_EARLIER_CONTACT = re.compile(
+    r"\b(we (?:were|have been|had been|are) in touch|in touch (?:before|earlier|previously)|(?:our|an) (?:earlier|previous|last|recent) "
+    r"(?:conversations?|discussions?|chat|contact)|(?:earlier|previous) (?:conversations?|discussions?|contact)|when we (?:last )?(?:spoke|met|talked)|"
+    r"if you were in touch)", re.I)
+_INVENTED_AGREEMENT = re.compile(r"\b(as (?:we )?(?:agreed|discussed)|per our (?:discussion|conversation|call)|you (?:mentioned|told me|said))\b", re.I)
+_INVENTED_PROMISE = re.compile(r"\bI(?:'ll| will) (?:send|share|follow up|get back)\b", re.I)
+_SAFE_CTA = {"follow_up": "Would a short call to agree the next step be useful?",
+             "event_invite": "Reply to this email and I will send you the details.",
+             "exec_nurture": "Would a short note on this be of interest?"}
+
+
+def _drop_unsupported_claims(result: Dict[str, Any], details: Dict[str, Any], kind: str) -> Dict[str, Any]:
+    """
+    Remove sentences that state what the user never provided: an attachment, other clients, earlier contact (invite and nurture),
+    an agreement or a promise (follow-up without call details). Applied to follow-up, invite and nurture emails only; the
+    greeting and sign-off are the system's. A call-to-action that does it is replaced by a plain one.
+    """
+    if kind not in _EMAIL_SPECS or not isinstance(result, dict):
+        return result
+    given = " ".join(str(v) for v in details.values() if v).lower()
+    banned = [_INVENTED_ALWAYS]
+    if kind in ("event_invite", "exec_nurture") and not re.search(r"in touch|spoke|met |earlier|before|previous", given):
+        banned.append(_INVENTED_EARLIER_CONTACT)
+    if kind == "follow_up" and not (details.get("discussed") or details.get("next_step")):
+        banned += [_INVENTED_AGREEMENT, _INVENTED_PROMISE]
+    if kind == "follow_up" and details.get("discussed") and not details.get("next_step"):
+        banned.append(_INVENTED_PROMISE)
+    removed = []
+
+    def clean(text: str) -> str:
+        paragraphs = []
+        for para in (text or "").split("\n\n"):
+            kept = []
+            for sentence in re.split(r"(?<=[.!?])\s+", para.strip()):
+                if sentence and any(p.search(sentence) for p in banned):
+                    removed.append(sentence)
+                elif sentence:
+                    kept.append(sentence)
+            if kept:
+                paragraphs.append(" ".join(kept))
+        return "\n\n".join(paragraphs)
+
+    body = clean(result.get("body", ""))
+    cta = result.get("cta", "") or ""
+    if cta and any(p.search(cta) for p in banned):
+        removed.append(cta)
+        cta = _SAFE_CTA[kind]
+    if removed and body.strip():
+        print(f"[agent] email: removed {len(removed)} sentence(s) that stated something the user did not provide: {[r[:60] for r in removed]}")
+        return {**result, "body": body, "cta": cta}
+    return result
+
+
 def _generate_email(
     generation_view: List[GenerationView],
     template: ResolvedTemplate,
@@ -181,29 +305,36 @@ def _generate_email(
     industry: str,
     query: str,
 ) -> Dict[str, Any]:
+    from src.conversation import email_type as _etype
     context_text = _format_context(generation_view)
+    ctx = _EMAIL_CTX.get() or {}
+    details = ctx.get("details") or {}
+    sender = ctx.get("sender") or {}
+    kind = details.get("email_type") or ""
     template_section = (
         f"\n\n## Industry Communication Guidance:\n{template.template_text}"
         if template.is_available and template.template_text
         else ""
     )
-    ctx = _EMAIL_CTX.get() or {}
-    details = ctx.get("details") or {}
-    sender = ctx.get("sender") or {}
-    recipient_lines = [f"{label}: {details[key]}" for key, label in
-                       (("recipient_name", "Name"), ("recipient_role", "Role"), ("company", "Company"),
-                        ("client_id", "Client ID"), ("notes", "Also mention"))
-                       if details.get(key)]
+    if template_section and kind in _EMAIL_SPECS:
+        template_section += (f"\n\nFor this email, follow the pattern of \"{_etype.TEMPLATES[kind]}\" in the guidance above for tone and "
+                             "structure, wherever it fits the rules in your instructions.")
+    recipient_lines = [f"{label}: {details[key]}" for key, label in _EMAIL_DETAIL_LINES if details.get(key)]
+    if kind == "follow_up" and not details.get("discussed"):
+        recipient_lines.append("Discussed: not provided (keep the recap to the use case and say nothing specific about what was said)")
+    if kind == "event_invite" and not (details.get("event_when") or details.get("event_link")):
+        recipient_lines.append("Date, time and link: not provided (do not guess them; say you will send them or ask them to reply)")
     recipient_block = "\n".join(recipient_lines) or "not provided: write for the audience and industry, without naming anyone"
+    intro = "Write a consultative sales outreach email" if kind not in _EMAIL_SPECS else f"Write a {_etype.LABELS[kind]}"
     user_prompt = (
-        f"Write a consultative sales outreach email for: {query}\n"
+        f"{intro} for: {query}\n"
         f"Audience: {audience or 'Executive Decision Maker'}\n"
         f"Industry: {industry}\n"
         f"\n## RECIPIENT\n{recipient_block}\n"
         f"\n## Knowledge Context (Ground truth facts only):\n{context_text}"
         f"{template_section}"
     )
-    result = _gemini_json(_EMAIL_SYSTEM, user_prompt)
+    result = _drop_unsupported_claims(_gemini_json(_email_system(kind), user_prompt), details, kind)
     if isinstance(result, dict):
         # The model never writes the people: the greeting is the real recipient, the sign-off is the
         # signed-in sender.
@@ -387,6 +518,8 @@ _REVISE_TYPE_RULES = {
         "- This is a presentation: a 'slides' list. Every slide keeps its slide_type. Do not add, remove or "
         "repeat slides unless the instruction asks for it (a deck is 5 to 10 slides and always keeps its "
         "architecture_glance and recommended_next_steps slides). Do not add a closing or contact slide.\n"
+        "- When the instruction names ONE slide (by number, by position such as 'the second slide' or 'last slide', or by its "
+        "title), change ONLY that slide and return every other slide exactly as it is in CURRENT_DRAFT, word for word.\n"
         "- Slide text must stay inside its template slot:\n" + _DECK_LIMITS
     ),
 }
@@ -1314,6 +1447,7 @@ def _generate_with_retry(
     requested_lineage_view: Optional[List[LineageView]] = None,
     grounding_text: Optional[str] = None,
     cancel_event: Any = None,
+    allowed_urls: Optional[List[str]] = None,
 ) -> Tuple[Dict[str, Any], ValidationResult]:
     """
     Run generation then validate. Retry ONCE on failure with explicit correction.
@@ -1367,6 +1501,7 @@ def _generate_with_retry(
                 requested_deliverable_type=effective_requested,
                 requested_columns=requested_columns or [],
                 grounding_text=grounding_text,
+                allowed_urls=allowed_urls,
             )
 
             if validation.status == "PASS":
@@ -1473,12 +1608,17 @@ class ContentAgent:
 
     @staticmethod
     def _gen_email(generation_view, template, query, industry, audience):
+        # What the user typed about the call or the event (a date, "50 attendees") is a source too: the figure check must not
+        # reject the user's own words.
+        details = (_EMAIL_CTX.get() or {}).get("details") or {}
+        given = " ".join(str(v) for k, v in details.items() if v and k not in ("skip", "is_answer"))
         return _generate_with_retry(
             DeliverableType.EMAIL,
             _generate_email,
             (generation_view, template, audience, industry, query),
             industry,
-            grounding_text=f"{_format_context(generation_view)}\n{query}",
+            grounding_text=f"{_format_context(generation_view)}\n{query}\n{given}",
+            allowed_urls=[details.get("event_link")] if details.get("event_link") else None,    # only the link the user gave
         )
 
     @staticmethod

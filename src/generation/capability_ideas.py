@@ -248,6 +248,58 @@ def confirm_capabilities(need: str, items, match: CapabilityMatch) -> Capability
     )
 
 
+def clean_title(title: str) -> str:
+    """'FIN-001_AI_Powered_Fraud_Detection.pdf' -> 'AI Powered Fraud Detection'; a readable title is left as it is."""
+    t = re.sub(r"\.(pdf|md|docx|pptx)$", "", (title or "").strip(), flags=re.I)
+    t = re.sub(r"^[A-Za-z]{2,6}-\d{1,4}[_\s-]+", "", t)
+    return t.replace("_", " ").strip() or (title or "").strip()
+
+
+# A heading that says nothing about WHICH case it is ("Overview" of what?): the case is then named by its title instead.
+_GENERIC_HEADINGS = frozenset({"overview", "summary", "introduction", "intro", "details", "background", "description", "about", "context"})
+
+
+def case_name(item) -> str:
+    """The name to show for the case an evidence item belongs to: its own use-case or section name, never a generic heading."""
+    heading = " ".join((getattr(item, "section_heading_original", "") or getattr(item, "section", "") or "").split())
+    if heading and re.sub(r"^[\d.\s]+|[\s:.\-]+$", "", heading).lower() not in _GENERIC_HEADINGS:
+        return heading
+    return clean_title(getattr(item, "document_title", "") or getattr(item, "document_id", "") or "") or heading
+
+
+def related_cases(match: CapabilityMatch, package, limit: int = MAX_IDEA_DOCS) -> List[dict]:
+    """
+    The existing library cases an idea was related to, for showing to the user: {title, industry, job}. `job` is what the case's
+    technique would do for the new need (the judge's own words), so the link is stated, not left to be guessed from a title.
+    The case is named by its own use-case or section name; the document it comes from is never shown.
+    """
+    seen, out = set(), []
+    for doc_id, job in (match.transfers or {}).items():
+        item = next((i for i in package.items if i.document_id == doc_id), None)       # the best-ranked chunk of that document
+        if item is None or doc_id in seen:
+            continue
+        seen.add(doc_id)
+        out.append({"title": case_name(item) or doc_id, "industry": (getattr(item, "industry", "") or "").strip(),
+                    "job": " ".join(str(job or "").split())})
+    return out[:limit]
+
+
+def related_from_evidence(evidence_items, cited_chunk_ids, limit: int = MAX_IDEA_DOCS) -> List[dict]:
+    """
+    The cases a set of ideas rests on, read from the evidence the answer cited: {title, industry, job=""}. Used when the ideas did not come
+    from the capability judge (so there is no 'job' text). Named by the use-case or section name, never by the document it is in.
+    """
+    seen, out = set(), []
+    for item in evidence_items or []:
+        if item.chunk_id not in cited_chunk_ids or getattr(item, "doc_type", "") == "user-attachment":
+            continue
+        name = case_name(item)
+        if name and name.lower() not in seen:
+            seen.add(name.lower())
+            out.append({"title": name, "industry": (getattr(item, "industry", "") or "").strip(), "job": ""})
+    return out[:limit]
+
+
 def ideas_query(request: str, package, match: CapabilityMatch) -> str:
     """
     The request, plus the judge's mapping of each capability to the job it would do. Handing the writer this

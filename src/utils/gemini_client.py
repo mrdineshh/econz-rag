@@ -42,6 +42,53 @@ def thinking_kwargs(model: "str | None" = None) -> dict:
     return {"thinking_config": {"thinking_budget": budget}}
 
 
+# ── Fallback model: used when a call FAILS, never to improve a weak answer ───────────────────────────────────────────
+# A call is retried once on cfg.FALLBACK_MODEL only when the service could not answer it: rate limit (429), server error
+# (5xx), timeout, connection error, or a model that no longer exists (404). Nothing about the content of an answer ever
+# triggers it, and a bad request (400), a permission error or a safety block would fail the same way on any model, so
+# those are raised as before. Embeddings are never switched: a different embedding model would corrupt retrieval.
+_FALLBACK_CODES = {404, 429, 500, 502, 503, 504}
+
+
+def is_service_failure(exc: BaseException) -> bool:
+    """True when `exc` means the service could not take or finish the call (not that the request itself was wrong)."""
+    code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+    if isinstance(code, int) and not isinstance(code, bool):
+        return code in _FALLBACK_CODES
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return True
+    name = type(exc).__name__.lower()
+    return any(part in name for part in ("timeout", "connecterror", "connectionerror", "readerror", "remoteprotocol"))
+
+
+def fallback_kwargs(kwargs: dict, exc: BaseException) -> "dict | None":
+    """The same call aimed at the fallback model, or None when no fallback applies (the usual case)."""
+    from src.config import cfg
+    if not cfg.MODEL_FALLBACK or not is_service_failure(exc):
+        return None
+    failed = str(kwargs.get("model", "") or "").removeprefix("models/")
+    alt = str(cfg.FALLBACK_MODEL or "").removeprefix("models/")
+    if not failed or not alt or alt == failed or "embed" in failed.lower():
+        return None
+    out = dict(kwargs)
+    out["model"] = alt
+    config = out.get("config")
+    try:                                          # the thinking setting that suits the first model may not suit this one
+        if isinstance(config, dict):
+            config = {k: v for k, v in config.items() if k != "thinking_config"}
+            config.update(thinking_kwargs(alt))
+        elif config is not None and getattr(config, "thinking_config", None) is not None:
+            config = config.model_copy(update={"thinking_config": thinking_kwargs(alt).get("thinking_config")})
+        out["config"] = config
+    except Exception:
+        return None
+    return out
+
+
+def _log_fallback(failed, alt, exc: BaseException, caller: str) -> None:
+    print(f"[model_fallback] {failed} failed ({type(exc).__name__}: {str(exc)[:80]}); retrying once on {alt} for {caller}", flush=True)
+
+
 def _caller_name(depth: int = 2) -> str:
     """module.function of whoever called the model (for the per-turn timing report; never any prompt text)."""
     try:
@@ -72,7 +119,18 @@ class _TimedModels:
         return result
 
     def generate_content(self, *args, **kwargs):
-        return self._run("generate", self._models.generate_content, args, kwargs, _caller_name())
+        caller = _caller_name()
+        try:
+            return self._run("generate", self._models.generate_content, args, kwargs, caller)
+        except Exception as exc:
+            alt = fallback_kwargs(kwargs, exc)
+            if alt is None:
+                raise
+            _log_fallback(kwargs.get("model"), alt["model"], exc, caller)
+            try:
+                return self._run("generate", self._models.generate_content, args, alt, caller)
+            except Exception:
+                raise exc from None          # the caller sees the original failure, as before
 
     def embed_content(self, *args, **kwargs):
         return self._run("embed", self._models.embed_content, args, kwargs, _caller_name())
@@ -83,13 +141,32 @@ class _TimedModels:
         inner = self._models.generate_content_stream(*args, **kwargs)
 
         def _timed():
+            nonlocal inner, model
             first, ok, last = None, True, None
             try:
-                for chunk in inner:
-                    if first is None:
-                        first = (time.perf_counter() - started) * 1000.0
-                    last = chunk                    # the final chunk carries the usage
-                    yield chunk
+                try:
+                    for chunk in inner:
+                        if first is None:
+                            first = (time.perf_counter() - started) * 1000.0
+                        last = chunk                    # the final chunk carries the usage
+                        yield chunk
+                except Exception as exc:
+                    # A stream can be switched to the fallback model only before its first piece has gone out;
+                    # after that the reader already has text, so the failure is passed on instead.
+                    alt = fallback_kwargs(kwargs, exc) if first is None else None
+                    if alt is None:
+                        raise
+                    _log_fallback(model, alt["model"], exc, caller)
+                    model = str(alt["model"])
+                    try:
+                        inner = self._models.generate_content_stream(*args, **alt)
+                        for chunk in inner:
+                            if first is None:
+                                first = (time.perf_counter() - started) * 1000.0
+                            last = chunk
+                            yield chunk
+                    except Exception:
+                        raise exc from None
             except Exception:
                 ok = False
                 raise

@@ -59,7 +59,14 @@ class _Config:
 
     @property
     def FALLBACK_MODEL(self) -> str:
+        """The model a call is retried on ONCE, only when it failed (rate limit, server error, timeout, connection error,
+        retired model). Never used for a weak answer. Defaults to the generation model, so a call already on that model has no fallback."""
         return _str("GEMINI_FALLBACK_MODEL", self.GENERATION_MODEL)
+
+    @property
+    def MODEL_FALLBACK(self) -> bool:
+        """Kill switch for the failure-only fallback above."""
+        return _bool("MODEL_FALLBACK", True)
 
     def deck_label(self, key: str) -> str:
         """Name of a slide this system adds to the template deck (env DECK_<KEY> overrides)."""
@@ -77,8 +84,57 @@ class _Config:
 
     @property
     def RERANKER(self) -> str:
-        """"none" (fusion order) or "llm" (a model re-orders the best candidates)."""
+        """"none" (fusion order), "llm" (Gemini re-orders the best candidates), "vertex" (Google's Ranking API scores them; needs the
+        Discovery Engine API enabled and google-cloud-discoveryengine) or "cross" (a local cross-encoder; needs requirements-rerank.txt).
+        Every option falls back to the fusion order when it cannot run."""
         return _str("RERANKER", "none").lower()
+
+    @property
+    def RERANK_SNIPPET_CHARS(self) -> int:
+        """How much of each candidate the LLM reranker reads. Measured on eval/retrieval_gold.json (MRR, recall@8 = 1.0 for all
+        three): 260 chars 0.825, 600 chars 0.918, 1000 chars 0.893. The answer is often past the first 260 characters."""
+        return max(80, _int("RERANK_SNIPPET_CHARS", 600))
+
+    @property
+    def RERANK_BLEND_K(self) -> int:
+        """0: the LLM reranker's order is final. N>0: its order is blended with the fusion order (reciprocal rank, constant N)."""
+        return max(0, _int("RERANK_BLEND_K", 0))
+
+    @property
+    def RERANK_VERTEX_MODEL(self) -> str:
+        """The Ranking API model for RERANKER=vertex: semantic-ranker-fast@latest (lower latency) or semantic-ranker-default@latest."""
+        return _str("RERANK_VERTEX_MODEL", "semantic-ranker-fast@latest")
+
+    @property
+    def RERANK_VERTEX_CANDIDATES(self) -> int:
+        """How many of the best chunks the Ranking API scores. Measured (fast model, MRR): 8 x 1500 chars 0.921, 12 x 1500 0.902,
+        20 x 1500 0.897, 30 x 1000 0.874."""
+        return max(2, min(200, _int("RERANK_VERTEX_CANDIDATES", 8)))
+
+    @property
+    def RERANK_VERTEX_CHARS(self) -> int:
+        """How much of each chunk the Ranking API reads (most chunks are under 1,500 characters: this is nearly all of one)."""
+        return max(80, _int("RERANK_VERTEX_CHARS", 1500))
+
+    @property
+    def RERANK_VERTEX_TIMEOUT_S(self) -> float:
+        try:
+            return max(1.0, float(_str("RERANK_VERTEX_TIMEOUT_S", "5")))
+        except ValueError:
+            return 5.0
+
+    @property
+    def RERANK_SKIP_RATIO(self) -> float:
+        """0: always rerank. R>0: skip the LLM call when the best candidate's fusion score is at least R times the next one's.
+        Measured on eval/retrieval_gold.json: 1.15 skips 4 of 39 searches with MRR unchanged (0.918); 1.05 skips 13 but MRR falls to 0.863."""
+        try:
+            return max(0.0, float(_str("RERANK_SKIP_RATIO", "1.15")))
+        except ValueError:
+            return 0.0
+
+    @property
+    def CROSS_ENCODER_MODEL(self) -> str:
+        return _str("CROSS_ENCODER_MODEL", "cross-encoder/ms-marco-MiniLM-L6-v2")
 
     @property
     def RERANK_CANDIDATES(self) -> int:
@@ -132,6 +188,21 @@ class _Config:
         return _bool("REVIEW_GUIDANCE", True)
 
     @property
+    def LIBRARY_SUPPORT_MIN(self) -> float:
+        """An answer whose claims are backed by the library text they cite less than this (0 to 1) counts as COMPOSED, not found. Measured:
+        real library lists 0.66 - 0.73, an invented use case 0.14 - 0.15; so 0.4 sits in the middle with room on both sides."""
+        try:
+            return float(os.environ.get("LIBRARY_SUPPORT_MIN", "0.4"))
+        except ValueError:
+            return 0.4
+
+    @property
+    def FEEDBACK_LEARNING(self) -> bool:
+        """A "not useful" rating with a written expectation is checked against the library. If the library supports it,
+        it guides answers to similar questions; if not, it is reported to the administrator as a gap."""
+        return _bool("FEEDBACK_LEARNING", True)
+
+    @property
     def CAPABILITY_IDEAS(self) -> bool:
         """When a requested use case is not in the library, suggest ideas from capabilities Econz already has
         (instead of only declining). Falls back to declining when no capability genuinely fits."""
@@ -142,6 +213,20 @@ class _Config:
     def SMALL_TALK_SHORTCUT(self) -> bool:
         """Answer a bare greeting / thanks / goodbye from a fixed reply, with no model call (conversation/small_talk.py)."""
         return _bool("SMALL_TALK_SHORTCUT", True)
+
+    @property
+    def ROUTING_READER(self) -> bool:
+        """Ask the model-based turn reader (conversation/turn_reader.py) for a second opinion on a SHORT message that comes
+        after an answer, where the keyword rules for follow-ups miss ("which do you recommend", "make it a pitch for the CFO").
+        It only adds to what the rules and the understanding step decide when it is confident; any failure changes nothing."""
+        return _bool("ROUTING_READER", True)
+
+    @property
+    def ROUTING_READER_MIN_CONFIDENCE(self) -> float:
+        try:
+            return min(1.0, max(0.0, float(os.environ.get("ROUTING_READER_MIN_CONFIDENCE", "0.6"))))
+        except (TypeError, ValueError):
+            return 0.6
 
     @property
     def DIRECTOR_LLM(self) -> bool:
@@ -205,8 +290,13 @@ class _Config:
             "IDEAS_NOTICE",
             "Here are practical ways Econz's existing capabilities can help with this. There is no documented "
             "Econz use case for the topic yet, so treat them as proposals rather than delivered work: validate them "
-            "with the solutions team before presenting, and contact the administrator to have a full use case added.",
+            "with the solutions team before presenting.",
         )
+
+    @property
+    def NOT_IN_LIBRARY_TAG(self) -> str:
+        """The tag under the notice of ideas and generated use cases: they are not in the library, so say who can add them."""
+        return _str("NOT_IN_LIBRARY_TAG", "**Not in the library.** Please contact the administrator to have it added.")
 
     @property
     def SCOPE_GATE_ADMIN_CONTACT(self) -> str:
@@ -299,6 +389,22 @@ class _Config:
     @property
     def CHAT_HISTORY_WINDOW(self) -> int:
         return _int("CHAT_HISTORY_WINDOW", 5)
+
+    @property
+    def PLAIN_LANGUAGE_GUARD(self) -> bool:
+        """A "Solution" line that still names cloud services or tools is rewritten once into what the customer's people get
+        (src/generation/plain_language.py). Off = the writer's wording is shown as it is."""
+        return _bool("PLAIN_LANGUAGE_GUARD", True)
+
+    @property
+    def CONVERSATION_MEMORY(self) -> bool:
+        """One shared conversation memory (pinned facts + earlier one-liners + recent turns, within a size budget) for the follow-up,
+        drafting and turn-reading stages, in place of separate fixed turn counts. Off until the conversation gate has passed with it."""
+        return _bool("CONVERSATION_MEMORY", False)
+
+    @property
+    def CONVERSATION_MEMORY_CHARS(self) -> int:
+        return max(600, _int("CONVERSATION_MEMORY_CHARS", 3000))
 
     @property
     def RAG_HISTORY_WINDOW(self) -> int:

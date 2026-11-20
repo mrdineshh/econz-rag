@@ -1034,6 +1034,24 @@ def understand_query(
                 source="small_talk", rationale="A bare greeting, thanks or goodbye: answered without the model.",
             )
 
+    # "What kinds of mail can be written?" / "what can you do?" ask what the assistant can produce, never to produce it
+    # (conversation/capability_question.py). A kind the library holds (emails, pitch scripts, one-pagers) is looked up in the
+    # library, so the answer names the real templates and scripts; anything else gets a fixed answer specific to the question.
+    from src.conversation import capability_question
+    _capability = capability_question.route_for(raw_query)
+    if _capability and _capability[0] == "library":
+        return QueryUnderstandingResult(
+            category=QueryCategory.RAG_QUERY, standalone_query=_capability[1], deliverable_type="", deliverable_types=[],
+            chat_response="", active_industries=[], resolved_reference="", confidence=1.0,
+            source="capability_question_library", rationale="A question about the kinds of material the library holds: looked up there.",
+        )
+    if _capability:
+        return QueryUnderstandingResult(
+            category=QueryCategory.CHAT, standalone_query="", deliverable_type="", deliverable_types=[],
+            chat_response=_capability[1], active_industries=[], resolved_reference="", confidence=1.0,
+            source="capability_question", rationale="A question about what the assistant can produce, not a request to produce it.",
+        )
+
     # The language model decides what the message means. It is given the user's own words (the
     # deliverable vocabulary is in its prompt), so no keyword rule can override it. The keyword rules
     # below are only a safety net for when the model is unavailable.

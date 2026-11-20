@@ -122,6 +122,12 @@ def conversation_digest(state: Any, max_turns: int = 3, answer_chars: int = 380)
         lines.append(f"ASSISTANT: {gist}{item_note}")
     if getattr(state, "pending_email", None):
         lines.append("ASSISTANT: (just asked who the email is for: recipient name, company, role)")
+    from src.config import cfg
+    if cfg.CONVERSATION_MEMORY and lines:      # the facts the recent turns alone cannot show (the first request, the use case in focus)
+        from src.conversation.memory import pinned_facts
+        facts = pinned_facts(state)
+        if facts:
+            lines.insert(0, "PINNED: " + " | ".join(facts))
     return "\n".join(lines)
 
 

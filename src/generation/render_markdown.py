@@ -122,23 +122,47 @@ def is_generated_use_case(grounded) -> bool:
         return bool(inherited)
     if getattr(grounded, "intent", "") in _GENERATED_INTENTS:
         return True
+    # Found or composed is judged by how well the claims are backed by the library text they cite (measured when the answer was written, see
+    # src/generation/library_support.py), NOT by the model's own DERIVED labels: those move from run to run, and the same real list of library
+    # use cases was refused as "composed" in about 3 runs in 10 because of them.
+    support = getattr(grounded, "library_support", None)
+    if support is not None:
+        from src.config import cfg
+        return support < cfg.LIBRARY_SUPPORT_MIN
+    # An answer with no measurement (stored before it existed) falls back to the old rule.
     levels = [getattr(c.level, "value", c.level) for s in (grounded.sections or []) for c in s.claims]
     return bool(levels) and levels.count("DERIVED") / len(levels) >= 0.5
 
 
+def _related_block(related) -> str:
+    """The existing library cases an idea was related to, each with its industry and the job it would do for the new need."""
+    lines = []
+    for r in related or []:
+        title, industry, job = (r.get("title") or "").strip(), (r.get("industry") or "").strip(), (r.get("job") or "").strip()
+        if not title:
+            continue                                  # the document a case comes from is never shown
+        lines.append(f"> - **{title}**" + (f" ({industry})" if industry else "") + (f": {job}" if job else ""))
+    return ("> **Related existing use cases:**\n" + "\n".join(lines)) if lines else ""
+
+
 def generated_use_case_notice(grounded, evidence_items, cited_chunk_ids, label: str, notice: str) -> str:
-    """One quoted line for the top of a generated answer: what it is, and what it was built from."""
+    """
+    The quoted notice for the top of a generated answer: what it is, what it was built from or related to, and the tag that it is
+    not in the library (so the reader knows to contact the administrator to have it added).
+    """
     from src.config import cfg
 
+    tag = (cfg.NOT_IN_LIBRARY_TAG or "").strip()
+    tag_block = f"\n>\n> {tag}" if tag else ""
+
     if getattr(grounded, "intent", "") == "CAPABILITY_IDEAS":
-        # ideas: say which existing capabilities they draw on (document titles, not section headings)
-        sources = []
-        for item in evidence_items:
-            title = (item.document_title or "").strip()
-            if item.chunk_id in cited_chunk_ids and title and title not in sources:
-                sources.append(title)
-        based_on = f" Based on existing capabilities: {'; '.join(sources[:4])}." if sources else ""
-        return f"> **{label}.** {notice}{based_on}"
+        from src.generation.capability_ideas import related_from_evidence
+        # the ideas rest on existing cases: name them (with the job each does for the new need, when the judge said it). Never the
+        # document they come from.
+        related = _related_block(getattr(grounded, "related_cases", None) or related_from_evidence(evidence_items, cited_chunk_ids))
+        if related:
+            return f"> **{label}.** {notice}\n>\n{related}{tag_block}"
+        return f"> **{label}.** {notice}{tag_block}"
 
     names, attached = [], []
     for item in evidence_items:
@@ -155,4 +179,4 @@ def generated_use_case_notice(grounded, evidence_items, cited_chunk_ids, label: 
         notice = cfg.ATTACHMENT_USE_CASE_NOTICE
     built_from = f" Built from: {'; '.join(names[:4])}." if names else ""
     from_files = f" Based on your attachment{'s' if len(attached) > 1 else ''}: {'; '.join(attached[:5])}." if attached else ""
-    return f"> **{label}.** {notice}{from_files}{built_from}"
+    return f"> **{label}.** {notice}{from_files}{built_from}{tag_block}"

@@ -53,3 +53,6 @@ artifacts/ingestion/chunk_manifest.json
 # Phase 1 generated inventory artifacts (large, re-generatable)
 artifacts/ingestion/source_inventory.json
 artifacts/ingestion/source_inventory_report.txt
+
+# one folder per ingestion run (reports, logs, candidate index copies): local only
+artifacts/ingestion/runs/

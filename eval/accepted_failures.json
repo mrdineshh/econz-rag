@@ -1,4 +1,13 @@
 {
   "description": "Failures a person has reviewed and accepted for a release. An accepted failure does not block the gate but is listed in every report. Each entry needs case_id, reason, accepted_by and date. Remove an entry when the failure is fixed.",
-  "accepted": []
+  "accepted": [
+    {
+      "case_id": "reviewer_correction_is_followed",
+      "reason": "Known and not yet fixed: matching a reviewer's correction to a new question is word-based, so a similar question worded differently does not pick the correction up. It has failed 2 of 2 runs on every full run since 11 Nov 2026 and is not caused by any recent change. The fix is embedding-based matching, not yet built. The case still runs and its failure is still shown in every report.",
+      "accepted_by": "Project owner (approved in the working session; replace with your name if you prefer)",
+      "date": "2026-11-18",
+      "review_by": "2026-12-02",
+      "removal_condition": "Remove this entry when the matching is fixed and the case passes."
+    }
+  ]
 }

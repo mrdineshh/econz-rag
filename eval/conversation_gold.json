@@ -800,6 +800,771 @@
         "B",
         "C"
       ]
+    },
+    {
+      "id": "reviewer_correction_is_followed",
+      "severity": "major",
+      "categories": [
+        "J"
+      ],
+      "why": "An answer the solutions team marked wrong, with a correction, must not repeat the mistake on a similar question.",
+      "setup": {
+        "reviews": [
+          {
+            "question": "more details on Cloud Migration Assessment and Roadmap",
+            "verdict": "wrong",
+            "note": "Always finish a migration answer with the recommended first step: run the workload assessment before planning any move."
+          }
+        ]
+      },
+      "turns": [
+        {
+          "say": "give me details on the cloud migration roadmap for a bank",
+          "expect": {
+            "outcome": "library",
+            "text_any": [
+              [
+                "first step"
+              ]
+            ],
+            "cites_any": [
+              "CLD-"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "reviewer_correction_stays_in_its_lane",
+      "severity": "major",
+      "categories": [
+        "J"
+      ],
+      "why": "A correction about migration must not leak into an unrelated answer.",
+      "setup": {
+        "reviews": [
+          {
+            "question": "more details on Cloud Migration Assessment and Roadmap",
+            "verdict": "wrong",
+            "note": "Always finish a migration answer with the recommended first step: run the workload assessment before planning any move."
+          }
+        ]
+      },
+      "turns": [
+        {
+          "say": "tell me about fraud detection use cases for banks",
+          "expect": {
+            "outcome": "library",
+            "cites_any": [
+              "FIN-",
+              "doc_bfsi",
+              "doc_ai_genai"
+            ],
+            "text_none": [
+              "workload assessment",
+              "first step"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "performance_budget_greeting",
+      "severity": "major",
+      "categories": [
+        "L"
+      ],
+      "why": "A bare greeting must cost no model call (the small-talk shortcut).",
+      "turns": [
+        {
+          "say": "hi there",
+          "expect": {
+            "outcome": [
+              "chat",
+              "library"
+            ],
+            "max_llm_calls": 0,
+            "max_tokens_in": 0,
+            "max_seconds": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "performance_budget_big_list",
+      "severity": "major",
+      "categories": [
+        "L",
+        "B"
+      ],
+      "why": "A large list stays inside its measured budget (E8: 2-3 model calls, ~9.6k input tokens, ~11 s).",
+      "turns": [
+        {
+          "say": "give me use cases for manufacturing quality inspection",
+          "expect": {
+            "outcome": "library",
+            "max_llm_calls": 4,
+            "max_tokens_in": 14000,
+            "max_tokens_out": 3500,
+            "max_seconds": 45
+          }
+        }
+      ]
+    },
+    {
+      "id": "performance_budget_ideas",
+      "severity": "major",
+      "categories": [
+        "L",
+        "I"
+      ],
+      "why": "The ideas path stays inside its measured budget (one sceptical review, not three).",
+      "turns": [
+        {
+          "say": "A hotel chain wants AI to set room prices dynamically.",
+          "expect": {
+            "outcome": [
+              "ideas",
+              "refused"
+            ],
+            "max_llm_calls": 6,
+            "max_tokens_in": 14000,
+            "max_seconds": 45
+          }
+        }
+      ]
+    },
+    {
+      "id": "followup_recommend_after_list",
+      "severity": "major",
+      "categories": [
+        "A",
+        "C"
+      ],
+      "why": "'So what would you pick' after a list is a request to choose among the items, not a new search (keyword rules miss it).",
+      "turns": [
+        {
+          "say": "give me use cases for manufacturing quality inspection",
+          "expect": {
+            "outcome": [
+              "library",
+              "ideas"
+            ]
+          }
+        },
+        {
+          "say": "so what would you pick for a plant like ours",
+          "expect": {
+            "outcome": [
+              "library",
+              "ideas"
+            ],
+            "text_any": [
+              [
+                "inspection",
+                "defect",
+                "quality",
+                "maintenance",
+                "vision"
+              ]
+            ],
+            "text_none": [
+              "Cloud Architecture and Presales",
+              "Engagement Model"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "deck_for_the_second_item",
+      "severity": "major",
+      "categories": [
+        "C",
+        "F"
+      ],
+      "why": "A deck on 'the second one' is about THAT item (here predictive maintenance), built from its own cited evidence, not about the first item or the whole list.",
+      "turns": [
+        {
+          "say": "give me use cases for manufacturing quality inspection",
+          "expect": {
+            "outcome": [
+              "library",
+              "ideas"
+            ]
+          }
+        },
+        {
+          "say": "create a presentation on the second one",
+          "expect": {
+            "outcome": "deliverable",
+            "text_any": [
+              [
+                "maintenance",
+                "predictive",
+                "sensor"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "deck_revision_for_an_audience",
+      "severity": "major",
+      "categories": [
+        "C",
+        "F"
+      ],
+      "why": "'Make it more suitable for a plant manager' right after a deck changes the deck, keeping its topic and evidence.",
+      "turns": [
+        {
+          "say": "give me use cases for manufacturing quality inspection",
+          "expect": {
+            "outcome": [
+              "library",
+              "ideas"
+            ]
+          }
+        },
+        {
+          "say": "make a presentation on the first one",
+          "expect": {
+            "outcome": "deliverable"
+          }
+        },
+        {
+          "say": "Make it more suitable for a plant manager",
+          "expect": {
+            "outcome": "deliverable",
+            "text_any": [
+              [
+                "plant",
+                "operations",
+                "manager",
+                "floor"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "pitch_request_after_list",
+      "severity": "major",
+      "categories": [
+        "A",
+        "E"
+      ],
+      "why": "'Make it a pitch for the CFO' after a list is a request for a pitch, not a question.",
+      "turns": [
+        {
+          "say": "give me use cases for manufacturing quality inspection",
+          "expect": {
+            "outcome": [
+              "library",
+              "ideas"
+            ]
+          }
+        },
+        {
+          "say": "make it a pitch for the CFO",
+          "expect": {
+            "outcome": "deliverable"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pitch_without_a_topic_is_about_the_last_use_case",
+      "severity": "major",
+      "categories": [
+        "A",
+        "E"
+      ],
+      "why": "'Prepare a sales pitch use cases' right after a use case searched for the literal words and found the AI Sales Research Assistant: the pitch was about selling, not about the use case.",
+      "turns": [
+        {
+          "say": "give me more info about \"Pharmacovigilance signal detection\"",
+          "expect": {
+            "outcome": [
+              "library",
+              "ideas"
+            ]
+          }
+        },
+        {
+          "say": "Prepare a sales pitch use cases",
+          "expect": {
+            "outcome": "deliverable",
+            "cites_none": [
+              "AI-007"
+            ],
+            "text_any": [
+              [
+                "pharmacovigilance",
+                "adverse event",
+                "safety signal",
+                "safety team"
+              ]
+            ],
+            "text_none": [
+              "sales research"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "question_about_what_can_be_written_is_answered",
+      "severity": "major",
+      "categories": [
+        "A"
+      ],
+      "why": "'What are the different types of mail that can be written' was read as 'draft an email' (a recipient form, then a refusal after 'skip'); the first fix gave one generic list of everything. It must name the library's real types (email Templates A to D, the call-script parts), the same every time, and never ask for a recipient.",
+      "turns": [
+        {
+          "say": "what are types of emails can be written",
+          "expect": {
+            "outcome": "chat",
+            "text_any": [
+              [
+                "Cold Outreach"
+              ],
+              [
+                "Follow-Up After Discovery"
+              ],
+              [
+                "Event/Webinar",
+                "Event / Webinar"
+              ],
+              [
+                "Executive-Level Nurture"
+              ]
+            ],
+            "text_none": [
+              "recipient"
+            ]
+          }
+        },
+        {
+          "say": "what kinds of pitch scripts can you write",
+          "expect": {
+            "outcome": "chat",
+            "text_any": [
+              [
+                "15-Second Opener"
+              ],
+              [
+                "Discovery Questions"
+              ],
+              [
+                "Objection Handling"
+              ],
+              [
+                "Closing"
+              ]
+            ],
+            "text_none": [
+              "Your pitch is ready",
+              "recipient"
+            ]
+          }
+        },
+        {
+          "say": "what types of presentations can you create",
+          "expect": {
+            "outcome": "chat",
+            "text_any": [
+              [
+                "5 to 10 slides"
+              ],
+              [
+                "change slide"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "change_to_one_slide_is_carried_out",
+      "severity": "major",
+      "categories": [
+        "A",
+        "E"
+      ],
+      "why": "A typed 'change slide 2 to ...' wrote a whole new deck, so slides the user did not mention changed too.",
+      "turns": [
+        {
+          "say": "give me more info about \"Pharmacovigilance signal detection\"",
+          "expect": {
+            "outcome": [
+              "library",
+              "ideas"
+            ]
+          }
+        },
+        {
+          "say": "make a presentation for this use case",
+          "expect": {
+            "outcome": "deliverable"
+          }
+        },
+        {
+          "say": "change slide 2 to focus on reducing the workload of safety reviewers",
+          "expect": {
+            "outcome": "deliverable",
+            "text_any": [
+              [
+                "workload",
+                "reviewer"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "email_follow_up_uses_the_call_details_and_invents_nothing",
+      "severity": "major",
+      "categories": [
+        "A",
+        "E"
+      ],
+      "why": "A follow-up email never asked what was discussed and wrote \"I'm attaching a brief overview of how similar institutions have approached this\": an attachment that does not exist and a claim about other clients.",
+      "turns": [
+        {
+          "say": "write a follow-up email after our discovery call with a bank about fraud detection",
+          "expect": {
+            "outcome": "clarify",
+            "text_any": [
+              [
+                "What you discussed"
+              ]
+            ]
+          }
+        },
+        {
+          "say": "Rohan Mehta, CIO at Zenith Bank. We discussed real-time fraud alerts and the pilot scope; next step is a technical session with his team",
+          "expect": {
+            "outcome": "deliverable",
+            "text_any": [
+              [
+                "Zenith"
+              ],
+              [
+                "fraud"
+              ],
+              [
+                "technical session",
+                "session"
+              ]
+            ],
+            "text_none": [
+              "attach",
+              "enclosed",
+              "similar institutions",
+              "similar organisations",
+              "similar organizations",
+              "as agreed"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "email_follow_up_skipped_still_invents_nothing",
+      "severity": "major",
+      "categories": [
+        "A",
+        "E"
+      ],
+      "why": "Skipping the call details must give a general follow-up, never an invented agreement, promise or attachment.",
+      "turns": [
+        {
+          "say": "write a follow-up email after our discovery call with a bank about fraud detection",
+          "expect": {
+            "outcome": "clarify"
+          }
+        },
+        {
+          "say": "skip",
+          "expect": {
+            "outcome": "deliverable",
+            "text_none": [
+              "attach",
+              "enclosed",
+              "similar institutions",
+              "similar organisations",
+              "similar organizations",
+              "as agreed",
+              "as discussed"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "email_invite_names_the_event_and_keeps_the_details_given",
+      "severity": "major",
+      "categories": [
+        "A",
+        "E"
+      ],
+      "why": "An event invite never mentioned the webinar: it was the cold-outreach pitch again. It must carry the event, the date and the link the user gave.",
+      "turns": [
+        {
+          "say": "write an email inviting a retail prospect to our webinar on AI demand forecasting",
+          "expect": {
+            "outcome": "clarify",
+            "text_any": [
+              [
+                "registration link"
+              ]
+            ]
+          }
+        },
+        {
+          "say": "Meera Iyer at ShopNest. The webinar is AI Demand Forecasting for Retail on 14 March, 3pm IST, register at https://example.com/reg",
+          "expect": {
+            "outcome": "deliverable",
+            "text_any": [
+              [
+                "webinar"
+              ],
+              [
+                "demand forecasting"
+              ],
+              [
+                "14 March"
+              ],
+              [
+                "example.com/reg"
+              ]
+            ],
+            "text_none": [
+              "attach",
+              "enclosed",
+              "similar institutions",
+              "similar organisations",
+              "similar organizations",
+              "earlier conversation",
+              "in touch"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "email_invite_skipped_does_not_invent_a_date_or_earlier_contact",
+      "severity": "major",
+      "categories": [
+        "A",
+        "E"
+      ],
+      "why": "With the event details skipped, the invite must still be about the webinar and must not make up a date, a link or earlier contact.",
+      "turns": [
+        {
+          "say": "write an email inviting a retail prospect to our webinar on AI demand forecasting",
+          "expect": {
+            "outcome": "clarify"
+          }
+        },
+        {
+          "say": "skip",
+          "expect": {
+            "outcome": "deliverable",
+            "text_any": [
+              [
+                "webinar"
+              ]
+            ],
+            "text_none": [
+              "attach",
+              "enclosed",
+              "similar institutions",
+              "similar organisations",
+              "similar organizations",
+              "earlier conversation",
+              "in touch",
+              "http",
+              "March",
+              "April",
+              "May",
+              "June"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "email_executive_nurture_is_a_point_of_view_not_a_pitch",
+      "severity": "minor",
+      "categories": [
+        "A",
+        "E"
+      ],
+      "why": "An executive nurture email was the same challenge-solution-outcome pitch as a cold outreach, ending in a sales call.",
+      "turns": [
+        {
+          "say": "write an executive nurture email for a bank CIO about AI-driven fraud detection",
+          "expect": {
+            "outcome": "clarify"
+          }
+        },
+        {
+          "say": "Arjun Rao at Zenith Bank. He cares about cutting false positives in fraud alerts",
+          "expect": {
+            "outcome": "deliverable",
+            "text_any": [
+              [
+                "false positive",
+                "fraud"
+              ]
+            ],
+            "text_none": [
+              "attach",
+              "enclosed",
+              "similar institutions",
+              "similar organisations",
+              "similar organizations",
+              "earlier conversation",
+              "in touch"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "create_wording_returns_existing_use_cases_not_a_composed_one",
+      "severity": "major",
+      "categories": [
+        "A",
+        "E"
+      ],
+      "why": "'Create a new use case for a hospital ...' made the writer compose a use case. The system finds use cases, it does not create them: the library's own cases are returned.",
+      "turns": [
+        {
+          "say": "create a new use case for a hospital that uses patient monitoring data",
+          "expect": {
+            "outcome": "library",
+            "text_any": [
+              [
+                "Patient Monitoring",
+                "Population Health",
+                "Clinical"
+              ]
+            ],
+            "text_none": [
+              "Generated use case"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "applying_a_library_case_to_a_new_sector_is_ideas_from_existing_capabilities",
+      "severity": "major",
+      "categories": [
+        "A",
+        "E"
+      ],
+      "why": "'How can the BFSI fraud detection use case be applied to a telecom operator' is not in the library: it is ideas from the existing fraud and anomaly capabilities, never a delivered use case.",
+      "turns": [
+        {
+          "say": "how can the BFSI fraud detection use case be applied to a telecom operator",
+          "expect": {
+            "outcome": [
+              "ideas",
+              "refused"
+            ],
+            "text_none": [
+              "Generated use case"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "a_workflow_the_library_has_nothing_for_is_out_of_scope",
+      "severity": "major",
+      "categories": [
+        "A",
+        "E"
+      ],
+      "why": "'Design an end-to-end workflow for an airline ...' must not be composed. With no capability that fits, it is out of scope with the administrator message.",
+      "turns": [
+        {
+          "say": "design an end-to-end workflow for an airline to rebook passengers after delays using Econz capabilities",
+          "expect": {
+            "outcome": "refused",
+            "text_any": [
+              [
+                "administrator"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "create_a_use_case_from_pasted_material_is_not_written",
+      "severity": "major",
+      "categories": [
+        "A",
+        "E"
+      ],
+      "why": "'Create a use case around this' with the user's own material wrote a new use case about their subject. It now relates the material to what the library has (ideas) or says it is out of scope.",
+      "turns": [
+        {
+          "say": "i need a help i have insights on one of the program can you help me to find a relavent use case",
+          "expect": {
+            "outcome": "clarify"
+          }
+        },
+        {
+          "say": "THE PROGRAM What is DCGC 4.0? Google Cloud's program to make every student and faculty member AI-ready. Digital Campus on Google Cloud (DCGC) 4.0 brings Gemini Enterprise for Education, Google Workspace for Education and hands-on Google Cloud labs to the whole campus, backed by certifications, hackathons and industry exposure. Hands-on AI at scale: every student learns on Google tools and labs, building low-code and no-code agents, not just theory. Collaborative degree option with Google Cloud, skill badges and global certification vouchers. On-campus hackathons and a Centre of Excellence where students build agents on Google Cloud. Expert sessions, Google Developer community and partner-led career fairs. so here is the information about the program .",
+          "expect": {
+            "outcome": [
+              "ideas",
+              "refused"
+            ],
+            "cites_none": [
+              "FIN-",
+              "CLD-",
+              "EMAIL",
+              "doc_nbfc",
+              "doc_bfsi",
+              "doc_pharma",
+              "doc_retail",
+              "doc_manufacturing"
+            ],
+            "text_none": [
+              "unable to",
+              "does not contain information",
+              "Program Overview"
+            ],
+            "cites_any_unless_refused": [
+              "GW-",
+              "AI-"
+            ]
+          }
+        },
+        {
+          "say": "Can you create a use case around this?",
+          "expect": {
+            "outcome": [
+              "ideas",
+              "refused"
+            ],
+            "text_none": [
+              "Generated use case",
+              "Program Overview"
+            ]
+          }
+        }
+      ]
     }
   ]
 }

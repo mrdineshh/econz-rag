@@ -781,6 +781,9 @@ def _call_director_llm(user_query: str) -> RetrievalPlan:
         config={
             "system_instruction": _DIRECTOR_SYSTEM_PROMPT,
             "response_mime_type": "application/json",
+            # No temperature meant the model's default (1.0): the same question got different search queries, so different
+            # evidence and a different scope-gate verdict from run to run (measured: 7 "none" and 3 "adjacent" in 10 runs).
+            "temperature": 0.0,
             **thinking_kwargs(_model),
         },
     )

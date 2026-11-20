@@ -32,6 +32,8 @@ COPY src/ ./src/
 COPY api/ ./api/
 COPY templates/ ./templates/
 COPY data/qdrant_db/ ./data/qdrant_db/
+# The admin's "Ingest all" button runs scripts/ingest_all.py (and the four phase scripts it calls) as a child process.
+COPY scripts/ ./scripts/
 
 # Copy compiled frontend from Stage 1
 COPY --from=frontend-build /app/frontend/dist ./frontend/dist

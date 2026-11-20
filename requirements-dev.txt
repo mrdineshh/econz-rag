@@ -3,4 +3,4 @@
 -r requirements-rerank.txt   # the test-suite exercises CrossEncoderReranker
 
 pytest>=8,<10
-psycopg2-binary        # only used by scripts/check_postgres.py
+psycopg2-binary        # imported by src/ingestion/store.py, src/ingestion/crawler/store.py and src/storage/chat_store.py

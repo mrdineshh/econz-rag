@@ -35,7 +35,11 @@ PROMPT_SOURCES = (
 
 # Non-secret settings that change behaviour. (Names only; values are read from the config object.)
 SETTINGS = ("UNDERSTANDING_MODE", "CAPABILITY_IDEAS", "REVIEW_GUIDANCE", "SCOPE_GATE", "HYBRID_SEARCH", "RERANKER",
-            "RERANK_CANDIDATES", "LLM_THINKING_BUDGET", "LIST_PAGE_SIZE", "TURN_READER_SHADOW")
+            "RERANK_CANDIDATES", "LLM_THINKING_BUDGET", "LIST_PAGE_SIZE", "TURN_READER_SHADOW", "ROUTING_READER",
+            "ROUTING_READER_MIN_CONFIDENCE", "SMALL_TALK_SHORTCUT", "DIRECTOR_LLM", "LLM_CLAIM_LABELS", "CAPABILITY_CONFIRM_LOOKS",
+            "UTILITY_MODEL", "RERANK_SNIPPET_CHARS", "RERANK_BLEND_K", "CROSS_ENCODER_MODEL",
+            "RERANK_SKIP_RATIO", "RERANK_VERTEX_MODEL", "RERANK_VERTEX_CANDIDATES", "RERANK_VERTEX_CHARS",
+            "RERANK_VERTEX_TIMEOUT_S")
 
 
 def _sha(text: str, n: int = 12) -> str:
@@ -81,6 +85,24 @@ def git_state(root: Path = ROOT) -> Dict[str, Any]:
         except Exception:
             continue
     return state
+
+
+def code_fingerprint(root: Path = ROOT) -> str:
+    """
+    A hash of the application code that decides behaviour (every .py file under src/ and api/, plus the evaluation
+    thresholds). Unlike a git commit it is the same for the same files, committed or not, so a release check can ask
+    "did the gate pass on EXACTLY this code?" even when nothing has been committed.
+    """
+    digest = hashlib.sha256()
+    files = sorted(p for folder in ("src", "api") for p in (root / folder).rglob("*.py") if "__pycache__" not in p.parts)
+    files += [root / "eval" / "release_gate.json"]
+    for path in files:
+        try:
+            digest.update(str(path.relative_to(root)).replace("\\", "/").encode("utf-8"))
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+        except OSError:
+            continue
+    return digest.hexdigest()[:16]
 
 
 def prompt_fingerprint() -> Dict[str, Any]:
@@ -155,6 +177,7 @@ def collect(gold_path: Optional[Path] = None, library_module: Optional[Any] = No
     meta: Dict[str, Any] = {
         "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "application_revision": os.environ.get("K_REVISION") or git.get("short"),
+        "code_fingerprint": code_fingerprint(),
         "git": git,
         "python": platform.python_version(),
         "prompts": prompt_fingerprint(),
@@ -166,3 +189,8 @@ def collect(gold_path: Optional[Path] = None, library_module: Optional[Any] = No
     if extra:
         meta.update(extra)
     return meta
+
+
+if __name__ == "__main__":
+    # python -m src.evaluation.run_metadata            -> the code fingerprint (used by scripts/deploy_cloud_run.ps1)
+    print(code_fingerprint())

@@ -32,3 +32,10 @@ RAG_Engine_Email_*
 *-journal
 *-wal
 *-shm
+
+# one folder per ingestion run (reports, logs, candidate index copies): local only
+artifacts/ingestion/runs/
+
+# never used by the image (ingestion artifacts are rebuilt at run time; evaluation files are for the gate on this machine)
+artifacts/
+eval/

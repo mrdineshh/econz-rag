@@ -178,7 +178,8 @@ button > .ui-icon:only-child, span > .ui-icon:only-child,
   display: flex;
   gap: var(--gutter);
   height: 100vh;
-  width: 100vw;
+  height: 100dvh;           /* the visible height on phones, where the address bar comes and goes */
+  width: 100%;
   padding: var(--gutter);
   overflow: hidden;
   position: relative;
@@ -338,6 +339,18 @@ button > .ui-icon:only-child, span > .ui-icon:only-child,
 .admin-req-text { font-size: 14.5px; font-weight: 600; }
 .admin-req-meta { margin: 0; font-size: 12.5px; color: var(--text-secondary); }
 .admin-req-demand { color: var(--accent-text); font-weight: 600; }
+.admin-req-material { margin: 2px 0 6px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--bg-card-alt); }
+.admin-req-material .admin-req-label { margin-bottom: 4px; }
+.admin-req-kept { margin: 4px 0 8px; font-size: 12.5px; color: var(--text-secondary); }
+.admin-req-kept summary { cursor: pointer; font-weight: 600; color: var(--text-primary); }
+.admin-req-pre { margin: 8px 0; padding: 10px 12px; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--glass-strong); border: 1px solid var(--border); border-radius: 10px; }
+
+/* Send attached material to the team (opt-in), and "New in the library" */
+.send-material { margin: 10px 0 2px; }
+.send-material-note { margin: 0 0 8px; font-size: 12.5px; line-height: 1.5; color: var(--text-secondary); }
+.send-material-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.context-news-pill { margin-left: 8px; }
 .admin-bug-actions a.btn-pill { text-decoration: none; white-space: nowrap; padding: 8px 14px; font-size: 12.5px; }
 
 .top-bar-title-wrap {
@@ -935,8 +948,8 @@ button > .ui-icon:only-child, span > .ui-icon:only-child,
 
 /* - Sign-in & loading - */
 /* The page is split in two: the explanation on the left, the sign-in box on the right */
-.login-container { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); height: 100vh; width: 100vw; overflow-y: auto; }
-.login-side { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 32px; }
+.login-container { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); height: 100vh; height: 100dvh; width: 100%; overflow-y: auto; }
+.login-side { min-height: 100vh; min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 32px; }
 .login-card {
   width: 100%; max-width: 440px; padding: 44px 40px; text-align: center;
   display: flex; flex-direction: column; align-items: center; gap: 20px;
@@ -1003,7 +1016,7 @@ button > .ui-icon:only-child, span > .ui-icon:only-child,
   .login-card { padding: 34px 22px; }
 }
 
-.loading-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; gap: 16px; }
+.loading-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; height: 100dvh; gap: 16px; }
 .loading-spinner { width: 38px; height: 38px; border: 3px solid var(--accent-soft); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .loading-text { font-size: 13.5px; font-weight: 600; color: var(--text-secondary); }
@@ -1049,6 +1062,35 @@ button > .ui-icon:only-child, span > .ui-icon:only-child,
   .pitch-revise-row .pitch-btn { align-self: stretch; justify-content: center; }
   .user-bubble { max-width: 90%; }
 }
+
+/* Phones and the installed app */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+button, a, summary, [role="button"] { touch-action: manipulation; }          /* no double-tap zoom delay on controls */
+body { overscroll-behavior: none; }                                          /* no pull-to-refresh bounce inside the app */
+@media (max-width: 900px) {
+  /* keep clear of the notch, the rounded corners and the home bar */
+  .app-layout {
+    padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+             max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  }
+  .sidebar { max-width: calc(100% - 2 * var(--gutter)); top: max(var(--gutter), env(safe-area-inset-top)); bottom: max(var(--gutter), env(safe-area-inset-bottom)); }
+  .context-panel { max-width: calc(100% - 2 * var(--gutter)); top: max(var(--gutter), env(safe-area-inset-top)); bottom: max(var(--gutter), env(safe-area-inset-bottom)); }
+  .profile-panel { top: max(var(--gutter), env(safe-area-inset-top)); bottom: max(var(--gutter), env(safe-area-inset-bottom)); }
+}
+@media (max-width: 640px) {
+  .composer-container { padding: 28px 10px calc(12px + env(safe-area-inset-bottom)); }
+  .composer-card { padding-left: 16px; }
+  /* iPhones zoom the page when a field under 16px is tapped */
+  input, textarea, select, .composer-input, .feedback-why-input, .ingest-textarea { font-size: 16px; }
+  /* thumb-sized controls */
+  .action-btn { min-height: 40px; }
+  .action-icon { min-width: 40px; justify-content: center; }
+  .history-item { min-height: 44px; }
+  .context-row { min-height: 48px; }
+  .profile-panel, .admin-panel { width: calc(100vw - 2 * var(--gutter)); }
+  .feedback-why-row { flex-wrap: wrap; }
+  .feedback-why-input { flex: 1 1 100%; }
+}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition: none !important; }
   .typing-dots i, .answer-body.is-typing .markdown-content > :last-child::after { animation: none; opacity: 1; }
@@ -1059,3 +1101,22 @@ button > .ui-icon:only-child, span > .ui-icon:only-child,
   -webkit-backdrop-filter: var(--blur);
   backdrop-filter: var(--blur);
 }
+
+/* Knowledge ingestion panel (administrator) */
+.ingest-block { margin: 14px 0; padding-top: 10px; border-top: 1px solid var(--border); }
+.ingest-block .context-label { margin-bottom: 8px; }
+.ingest-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.ingest-row select.admin-note { flex: 0 1 240px; }
+.ingest-file { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+.btn-pill.is-disabled { opacity: .55; pointer-events: none; }
+.ingest-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-secondary); }
+.ingest-hint { margin: 6px 0 0; font-size: 12px; color: var(--text-secondary); line-height: 1.45; }
+.ingest-ok { margin-top: 8px; padding: 8px 12px; font-size: 12.5px; border-radius: 10px; background: var(--glass-strong); border: 1px solid var(--border); }
+.ingest-running { margin: 0; font-size: 13px; }
+.ingest-header-form { display: grid; gap: 8px; margin: 10px 0; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--glass-strong); }
+.ingest-header-form label { display: grid; gap: 4px; font-size: 12px; color: var(--text-secondary); }
+.ingest-candidate p { margin: 4px 0; font-size: 13px; }
+.ingest-report { max-height: 260px; overflow: auto; margin: 8px 0 0; padding: 10px 12px; font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; border: 1px solid var(--border); border-radius: 10px; background: var(--glass-strong); }
+.ingest-textarea { width: 100%; box-sizing: border-box; min-height: 220px; padding: 10px 12px; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--text-primary); background: var(--glass-strong); border: 1px solid var(--border); border-radius: 10px; resize: vertical; }
+.ingest-draft label { display: grid; gap: 4px; }
+.ingest-draft .ingest-check { display: inline-flex; }

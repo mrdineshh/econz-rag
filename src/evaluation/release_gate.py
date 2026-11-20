@@ -66,9 +66,13 @@ def validate_gold(cases: List[Dict[str, Any]]) -> List[str]:
             problems.append(f"{cid}: categories must be a non-empty list of {sorted(CATEGORIES)}")
         if not case.get("turns"):
             problems.append(f"{cid}: no turns")
+        if case.get("needs_expectation"):
+            problems.append(f"{cid}: still a draft (needs_expectation): a person must write its expectations first")
         for n, turn in enumerate(case.get("turns", []), 1):
             if not turn.get("say") or not isinstance(turn.get("expect"), dict) or not turn["expect"]:
                 problems.append(f"{cid} turn {n}: needs `say` and a non-empty `expect`")
+            elif "TODO" in turn["expect"]:
+                problems.append(f"{cid} turn {n}: the `expect` still has a TODO")
     return problems
 
 
@@ -94,6 +98,37 @@ def latency_stats(report: List[Dict[str, Any]]) -> Dict[str, Any]:
     def block(v):
         return {"n": len(v), "p50": round(statistics.median(v), 1), "p95": round(_percentile(v, .95), 1), "max": round(max(v), 1)}
     return {"all": block(secs), "by_outcome": {k: block(v) for k, v in sorted(by_outcome.items())}}
+
+
+def release_allowed(runs_dir: Path, fingerprint: str, max_age_hours: float = 24.0, now: Optional[float] = None) -> Dict[str, Any]:
+    """
+    May this exact code be released? True only if a COMPLETE gate run (not partial) passed on code with this fingerprint
+    less than `max_age_hours` ago. Looks at every report in `runs_dir`, newest first, and says why when the answer is no.
+    """
+    import time as _time
+    now = _time.time() if now is None else now
+    reports = sorted(Path(runs_dir).glob("conversation_*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    if not reports:
+        return {"allowed": False, "reason": f"no evaluation report found in {runs_dir}: run scripts/run_conversation_eval.py"}
+    newest_seen = None
+    for path in reports:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            meta, gate = data["metadata"], data["gate"]
+        except Exception:
+            continue
+        if meta.get("partial") or gate.get("verdict") != "PASS":
+            newest_seen = newest_seen or f"{path.name}: {'partial run' if meta.get('partial') else gate.get('verdict')}"
+            continue
+        if meta.get("code_fingerprint") != fingerprint:
+            newest_seen = newest_seen or f"{path.name}: passed, but on different code (the code has changed since)"
+            continue
+        age_hours = (now - path.stat().st_mtime) / 3600.0
+        if age_hours > max_age_hours:
+            return {"allowed": False, "reason": f"the last passing gate for this code ({path.name}) is {age_hours:.0f} h old (limit {max_age_hours:.0f} h)"}
+        return {"allowed": True, "reason": f"{path.name} passed {gate['totals']['clean']}/{gate['totals']['case_runs']} on this exact code, {age_hours:.1f} h ago",
+                "report": path.name}
+    return {"allowed": False, "reason": f"no passing, complete gate run for this code. Newest: {newest_seen or 'none readable'}"}
 
 
 def cost_stats(report: List[Dict[str, Any]]) -> Dict[str, Any]:

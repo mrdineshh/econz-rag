@@ -25,6 +25,7 @@ import { useWordReveal } from '../hooks/useWordReveal.js';
 import { stabilizePartialMarkdown, stripLegacyMarkers } from '../lib/streamingMarkdown.js';
 import { Icon } from './Icon.jsx';
 import { ResponseActions } from './ResponseActions.jsx';
+import { SendMaterial } from './SendMaterial.jsx';
 import {
   stripCitationTags,
   stripAllInternalTags,
@@ -84,7 +85,7 @@ function TurnResponse({
   drive,
   loading, streamText, animate, interrupted, partialText, errorMessage, errorIssues,
   offline, showChips,
-  sessionId, turnNumber, turnId, originalQuery, pitchHistory,
+  sessionId, turnNumber, turnId, originalQuery, attachments, pitchHistory,
   onPitchHistory,
   onRetry,
   onRegenerate,
@@ -340,6 +341,11 @@ function TurnResponse({
             />
           )}
 
+          {/* Material the library has nothing close to: an opt-in way to send it to the team (kept 15 days, then deleted). */}
+          {!loading && !interrupted && attachments?.length > 0 && /out of scope|ideas|generated/i.test(statusBadge) && (
+            <SendMaterial attachments={attachments} question={originalQuery} />
+          )}
+
           {interrupted && (
             <div className={`stream-note stream-note--${interrupted}`} role={interrupted === 'error' ? 'alert' : 'status'}>
               <div>
@@ -440,6 +446,7 @@ export const Turn = memo(function Turn({
           turnNumber={turnNumber}
           turnId={turn.id}
           originalQuery={turn.user_query}
+          attachments={turn.attachments}
           pitchHistory={turn.pitchHistory}
           onPitchHistory={onPitchHistory ? (h) => onPitchHistory(sessionId, turn.id, h) : undefined}
           onRevealDone={onAnimationDone ? () => onAnimationDone(sessionId, turn.id) : undefined}

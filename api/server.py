@@ -35,7 +35,7 @@ from api.links import make_link_token, verify_link_token
 
 import firebase_admin
 from firebase_admin import auth as firebase_auth, credentials as firebase_creds
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -49,7 +49,8 @@ except ImportError:
     pass
 
 from src.generation.scope_gate import NEEDS_GOAL_ERROR, OUTSIDE_LIBRARY_ERROR
-from src.storage import bug_store, request_store, review_store
+from src.storage import bug_store, deliverable_quota, ingestion_store, library_updates, request_store, review_store
+from src.storage.deliverable_quota import DeliverableQuotaExceeded, UserQuota
 from src.attachments.evidence import MAX_ATTACHMENTS, MAX_TOTAL_CHARS
 from src.attachments.extract import MAX_CHARS_PER_FILE, MAX_FILE_BYTES, AttachmentError, extract_attachment
 from src.conversation.conversational_pipeline import process_conversation_turn
@@ -306,6 +307,23 @@ def shutdown_cleanup():
 
 
 @app.on_event("startup")
+def startup_ingestion_state():
+    """
+    Knowledge ingestion: a run still marked "running" died with the previous process (say so), and if the administrator made an ingested
+    index live, serve that one instead of the index baked into the image, so a restart or a redeploy keeps the ingested content.
+    Only on Cloud Run (K_SERVICE) unless RESTORE_LIVE_INDEX=true: a developer's machine should not need the bucket to start.
+    """
+    try:
+        ingestion_store.fail_interrupted()
+        if os.environ.get("RESTORE_LIVE_INDEX", "true" if os.environ.get("K_SERVICE") else "false").lower() in ("1", "true", "yes"):
+            from src.ingestion import live_index
+            from src.ingestion.web_state import StateStore
+            live_index.restore_on_startup(StateStore())
+    except Exception as exc:                                  # never stop the service from starting
+        print(f"[server] ingestion state not restored ({type(exc).__name__}: {exc})")
+
+
+@app.on_event("startup")
 def startup_prewarm():
     """Pre-warm local ML models and connection pools to eliminate first-request cold start latency."""
     # Fail fast on a misconfigured Drive integration instead of at the first user's connect click.
@@ -462,6 +480,54 @@ def delete_session(session_id: str, uid: str = Depends(get_current_uid)):
     return {"status": "ok", "deleted_session_id": session_id}
 
 
+class SubmitMaterialIn(BaseModel):
+    attachments: list[AttachmentIn] = Field(..., min_length=1, max_length=MAX_ATTACHMENTS)
+    question: str = Field(default="", max_length=1000)
+
+    @field_validator("attachments")
+    @classmethod
+    def _bounded(cls, value):
+        if sum(len(a.text) for a in value) > MAX_TOTAL_CHARS:
+            raise ValueError("The attachments are too large in total.")
+        return value
+
+
+@app.post("/api/requests/submit-material")
+def submit_material(req: SubmitMaterialIn, uid: str = Depends(attach_uid)):
+    """
+    The person chose "send this to the team as a proposed new case". The attached text is kept for RETENTION_DAYS days (whether or not the
+    use case is added) for the administrator to read, then deleted; a short brief written from it stays. Nothing is kept unless this is called.
+    """
+    from src.attachments.brief import file_names, write_brief
+    items = [{"name": a.name, "text": a.text} for a in req.attachments]
+    written = write_brief(items, req.question)
+    who = _user_contact(uid)
+    request_id = request_store.submit_material(
+        uid, who.get("email", ""), who.get("name", ""), written["subject"], written["brief"], file_names(items),
+        "\n\n".join(f"[{i['name']}]\n{i['text']}" for i in items))
+    if request_id is None:
+        raise HTTPException(status_code=500, detail="Your material could not be sent right now. Please try again.")
+    return {"id": request_id, "kept_days": request_store.RETENTION_DAYS}
+
+
+@app.get("/api/notices")
+def library_notices(uid: str = Depends(get_current_uid)):
+    """Use cases added to the library: what is new since this person last looked, and the last 15 days. `asked_by_you` marks one that matches a request of theirs."""
+    return library_updates.notices_for(uid, asked_for=request_store.requests_of(uid), same_topic=request_store.title_matches_request)
+
+
+@app.post("/api/notices/seen")
+def library_notices_seen(uid: str = Depends(get_current_uid)):
+    library_updates.mark_seen(uid)
+    return {"status": "ok"}
+
+
+@app.get("/api/deliverable/usage")
+def deliverable_usage(uid: str = Depends(get_current_uid)):
+    """How many new presentations and documents the caller has used today, and how many are left."""
+    return deliverable_quota.usage(uid)
+
+
 class FeedbackRequest(BaseModel):
     session_id: str = Field(..., max_length=128)
     turn_number: int = Field(..., ge=1, le=10_000)
@@ -469,8 +535,81 @@ class FeedbackRequest(BaseModel):
     reason: str = Field("", max_length=500)
 
 
+def _request_outcome(grounded: Any, route: str = "") -> Optional[str]:
+    """
+    What the user was told when the library had nothing for them, so the administrator can be told someone wants it:
+      declined    "outside the use-case library, contact the administrator" (the scope check said so)
+      no_match    any other out-of-scope answer: nothing in the library matched, or no direct evidence for the topic
+      ideas       given ideas built from existing capabilities (still no use case for it)
+      needs_goal  asked what they want to achieve (a question back to the user, not recorded: their answer is the request)
+    None for an ordinary answer, and for a rework of an earlier answer ("make it shorter" is not a request for anything).
+    """
+    if route in ("rework", "detail", "analysis"):
+        return None
+    if getattr(grounded, "out_of_scope", False):
+        error = getattr(grounded, "error", "") or ""
+        if error == NEEDS_GOAL_ERROR:
+            return "needs_goal"
+        return "declined" if error == OUTSIDE_LIBRARY_ERROR else "no_match"
+    if getattr(grounded, "intent", "") == "CAPABILITY_IDEAS":
+        return "ideas"
+    return None
+
+
+def _run_in_background(fn: Callable, *args) -> None:
+    """Run `fn(*args)` off the user's path. A function of its own so tests can run it inline."""
+    threading.Thread(target=fn, args=args, daemon=True).start()
+
+
+def _upgrade_brief(request_id: Optional[int], attachments: List[Dict[str, str]], question: str) -> None:
+    """Replace the quick brief with the utility model's. Never raises."""
+    try:
+        if request_id is None:
+            return
+        from src.attachments.brief import write_brief
+        written = write_brief(attachments, question)
+        if written["subject"] and written["brief"]:
+            request_store.update_brief(request_id, written["subject"], written["brief"])
+    except Exception as exc:
+        print(f"[server] brief not upgraded: {exc}")
+
+
+def _record_material_request(uid: str, attachments: List[Dict[str, str]], question: str, outcome: str) -> None:
+    """
+    Tell the administrator about material the library has nothing close to. The request is saved at once with a plain fallback (file names and
+    the start of the text); the utility model's brief replaces it a moment later in the background. Never raises.
+    """
+    try:
+        from src.attachments.brief import fallback_brief, file_names
+        quick = fallback_brief(attachments)
+        who = _user_contact(uid)
+        request_id = request_store.record_request(uid, who.get("email", ""), who.get("name", ""), quick["subject"], outcome,
+                                                  material_brief=quick["brief"], material_names=file_names(attachments))
+        _run_in_background(_upgrade_brief, request_id, attachments, question)
+    except Exception as exc:
+        print(f"[server] material request not recorded: {exc}")
+
+
+def _learn_from_expectation(uid: str, session_id: str, turn_index: int, question: str, answer: str, expectation: str) -> None:
+    """
+    Check what the user said they expected against the library (in the background, after their rating is saved).
+    Supported: kept as guidance for similar questions. Not supported: reported to the administrator as a gap.
+    Never raises.
+    """
+    try:
+        from src.generation.expectation_check import check
+        result = check(question, answer, expectation)
+        if not review_store.save_expectation_check(uid, session_id, turn_index, expectation, result["verdict"], result["basis"]):
+            return
+        if result["verdict"] == "unsupported":
+            who = _user_contact(uid)
+            request_store.record_request(uid, who.get("email", ""), who.get("name", ""), expectation, "feedback")
+    except Exception as exc:
+        print(f"[server] feedback not checked: {exc}")
+
+
 @app.post("/api/feedback")
-def submit_feedback(req: FeedbackRequest, uid: str = Depends(get_current_uid)):
+def submit_feedback(req: FeedbackRequest, background: BackgroundTasks, uid: str = Depends(get_current_uid)):
     """Thumbs up/down on one of the caller's own answers (the quality signal for later review)."""
     from src.storage.chat_store import get_turn_at
     from src.storage.feedback_store import record_feedback
@@ -491,7 +630,11 @@ def submit_feedback(req: FeedbackRequest, uid: str = Depends(get_current_uid)):
             review_store.record_rating(
                 uid, _user_contact(uid).get("email", ""), req.session_id, turn[0], snap["query"], snap["answer"],
                 snap["badge"], snap["sources"], req.rating, req.reason,
+                evidence_refs=snap.get("evidence_refs"), app_revision=os.environ.get("K_REVISION", ""),
             )
+            if req.rating == "down" and req.reason.strip() and cfg.FEEDBACK_LEARNING:
+                background.add_task(_learn_from_expectation, uid, req.session_id, turn[0], snap["query"],
+                                    snap["answer"], req.reason.strip()[:500])
     except Exception as exc:
         print(f"[server] rated answer not kept for review: {exc}")
     return {"status": "ok"}
@@ -551,15 +694,19 @@ def generate_pitch(req: GenerateRequest, uid: str = Depends(chat_uid)):
     session_id = _open_turn_session(req, uid)
 
     # Execute deterministic Phase 7 conversational turn
-    conv_resp = process_conversation_turn(
-        user_query=req.query.strip(),
-        conversation_id=_conv_key(uid, session_id),
-        filters=_sanitize_filters(req.filters),
-        top_k=cfg.DEFAULT_TOP_K,
-        top_n=cfg.DEFAULT_TOP_N,
-        sender=_user_contact(uid),
-        attachments=_attachment_dicts(req),
-    )
+    try:
+        conv_resp = process_conversation_turn(
+            user_query=req.query.strip(),
+            conversation_id=_conv_key(uid, session_id),
+            filters=_sanitize_filters(req.filters),
+            top_k=cfg.DEFAULT_TOP_K,
+            top_n=cfg.DEFAULT_TOP_N,
+            sender=_user_contact(uid),
+            attachments=_attachment_dicts(req),
+            quota=UserQuota(uid, session_id),
+        )
+    except DeliverableQuotaExceeded as exc:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=exc.message)
     return _assemble_turn_response(req, uid, session_id, conv_resp)
 
 
@@ -672,6 +819,61 @@ def admin_set_review_verdict(review_id: int, req: ReviewVerdictIn, admin: str = 
     return {"id": review_id, "verdict": req.verdict}
 
 
+class ReviewTriageIn(BaseModel):
+    category: str
+    assignee: str = Field(default="", max_length=200)
+    resolution: str = Field(default="", max_length=review_store.MAX_NOTE_CHARS)
+
+
+def _workflow_call(call):
+    """Run a review-workflow change: a refusal of the rules is a 400 with a message that is safe to show."""
+    try:
+        return call()
+    except review_store.ReviewError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/admin/reviews/{review_id}/triage")
+def admin_triage_review(review_id: int, req: ReviewTriageIn, admin: str = Depends(admin_uid)):
+    """Say what kind of fault a reviewed answer showed, who owns it and what was done."""
+    if not _workflow_call(lambda: review_store.triage(review_id, req.category, req.assignee, req.resolution)):
+        raise HTTPException(status_code=404, detail="Review not found.")
+    return {"id": review_id, "workflow": "triaged", "category": req.category}
+
+
+@app.get("/api/admin/reviews/{review_id}/test-candidate")
+def admin_review_test_candidate(review_id: int, admin: str = Depends(admin_uid)):
+    """A DRAFT evaluation case for a reviewed answer. A person writes its expectations; it never changes the knowledge base."""
+    case = _workflow_call(lambda: review_store.candidate_case(review_id))
+    if case is None:
+        raise HTTPException(status_code=404, detail="Review not found.")
+    return case
+
+
+class ReviewTestAddedIn(BaseModel):
+    case_id: str = Field(max_length=80)
+
+
+@app.post("/api/admin/reviews/{review_id}/test-added")
+def admin_review_test_added(review_id: int, req: ReviewTestAddedIn, admin: str = Depends(admin_uid)):
+    if not _workflow_call(lambda: review_store.mark_test_added(review_id, req.case_id)):
+        raise HTTPException(status_code=404, detail="Review not found.")
+    return {"id": review_id, "workflow": "test_added", "case_id": req.case_id}
+
+
+class ReviewCloseIn(BaseModel):
+    report: str = Field(max_length=200)
+
+
+@app.post("/api/admin/reviews/{review_id}/close")
+def admin_close_review(review_id: int, req: ReviewCloseIn, admin: str = Depends(admin_uid)):
+    """Close a review once its evaluation case was shown passing (the report is named)."""
+    who = _user_contact(admin).get("email", "") or admin
+    if not _workflow_call(lambda: review_store.close_review(review_id, who, req.report)):
+        raise HTTPException(status_code=404, detail="Review not found.")
+    return {"id": review_id, "workflow": "closed"}
+
+
 @app.get("/api/admin/requests")
 def admin_list_requests(status_filter: str = Query("open", alias="status"), admin: str = Depends(admin_uid)):
     """Use cases people asked for that the library does not have (status = open | handled | all)."""
@@ -690,6 +892,241 @@ def admin_set_request_status(request_id: int, req: RequestStatusIn, admin: str =
     if not request_store.set_status(request_id, req.status, req.note, _user_contact(admin).get("email", "")):
         raise HTTPException(status_code=404, detail="Request not found.")
     return {"id": request_id, "status": req.status}
+
+
+# ── Knowledge ingestion (administrator only) ─────────────────────────────────────────────────────────────────────────────────────
+# Attach a Markdown source (it lands in the bucket under sources/<industry>/), run the real ingestion in the background, be told when it
+# finished, then make the result live (or roll back). The server only orchestrates: the work is src/ingestion/* and scripts/ingest_all.py.
+
+_INGESTION_JOBS: Dict[str, Any] = {}
+
+
+def _ingestion_state():
+    """The bucket-backed ingestion state. A function so tests can replace the bucket."""
+    from src.ingestion.web_state import StateStore
+    return StateStore()
+
+
+def _ingestion_jobs():
+    from src.ingestion.web_jobs import JobManager
+    if "manager" not in _INGESTION_JOBS:
+        _INGESTION_JOBS["manager"] = JobManager(state_factory=_ingestion_state)
+    return _INGESTION_JOBS["manager"]
+
+
+@app.get("/api/admin/ingestion")
+def admin_ingestion_status(admin: str = Depends(admin_uid)):
+    """Everything the ingestion panel shows: the industries to pick from, the run in progress, recent runs, the result waiting to be
+    made live, and which index is live."""
+    from src.ingestion import live_index, web_sources
+    state = _ingestion_state()
+    try:
+        industries = web_sources.list_industries(state.storage)
+        labels = web_sources.baseline_labels(state.storage)
+    except Exception as exc:
+        print(f"[server] industries not listed ({type(exc).__name__}: {exc})")
+        industries, labels = [], {}
+    return {
+        "industries": [{"folder": f, "label": web_sources.industry_label(f, labels)} for f in industries],
+        "doc_types": list(web_sources.DOC_TYPES),
+        "running": ingestion_store.running_run(),
+        "runs": ingestion_store.list_runs(10),
+        "candidate": ingestion_store.ready_candidate(),
+        "live": live_index.live_status(),
+        "unseen": ingestion_store.unseen_count(),
+    }
+
+
+@app.get("/api/admin/ingestion/summary")
+def admin_ingestion_summary(admin: str = Depends(admin_uid)):
+    """The small thing the app polls for the badge and the toast: is a run going, how many finished runs are unseen, is a result waiting."""
+    candidate = ingestion_store.ready_candidate()
+    running = ingestion_store.running_run()
+    latest = (ingestion_store.list_runs(1) or [None])[0]
+    return {"running": bool(running), "unseen": ingestion_store.unseen_count(), "candidate_ready": bool(candidate),
+            "latest": {k: latest[k] for k in ("id", "mode", "status", "result", "finished_at", "summary")} if latest else None}
+
+
+class SourceUploadIn(BaseModel):
+    filename: str = Field(min_length=1, max_length=200)
+    industry: str = Field(min_length=1, max_length=80)
+    text: str = Field(min_length=1, max_length=1_100_000)
+    replace: bool = False
+    header: Optional[Dict[str, Any]] = None        # what the administrator confirmed for a file with a missing or incomplete header
+    original_pdf_b64: Optional[str] = Field(default=None, max_length=14_000_000)   # the PDF this Markdown was converted from, kept for reference
+    original_pdf_name: Optional[str] = Field(default=None, max_length=200)
+
+
+@app.post("/api/admin/ingestion/upload")
+def admin_ingestion_upload(req: SourceUploadIn, admin: str = Depends(admin_uid)):
+    """
+    Store an attached Markdown file in the bucket (sources/<industry>/<name>). A file with no header, or an incomplete one, gets
+    `needs_header: true` with the missing fields and suggested values: confirm them (send `header`) and the header is added for you.
+    """
+    from src.ingestion import web_sources
+    try:
+        result = web_sources.upload(_ingestion_state().storage, req.filename, req.text.encode("utf-8"), req.industry,
+                                    replace=req.replace, header=req.header)
+    except web_sources.SourceError as exc:
+        if exc.needs_header:
+            return {"stored": False, "needs_header": True, "message": exc.errors[0], "missing": exc.missing, "suggested": exc.suggested}
+        raise HTTPException(status_code=400, detail=" ".join(exc.errors))
+    print(f"[ingestion] {_user_contact(admin).get('email', '') or admin} stored {result['object_name']} ({result['bytes']} bytes)")
+    if req.original_pdf_b64 and req.original_pdf_name:
+        # The PDF this document was converted from is kept beside it for reference, OUTSIDE sources/ (so the pipeline never scans it).
+        try:
+            pdf = base64.b64decode(req.original_pdf_b64, validate=True)
+            pdf_name = req.original_pdf_name.strip()
+            if pdf[:5] == b"%PDF-" and len(pdf) <= 10_000_000 and web_sources.FILENAME_RE.match(pdf_name) and ".." not in pdf_name:
+                key = f"originals/{result['folder']}/{pdf_name}"
+                _ingestion_state().storage.write(key, pdf, "application/pdf")
+                result["original_stored"] = key
+        except Exception as exc:                                  # the document is already stored: a missing reference copy must not fail it
+            print(f"[ingestion] original PDF not kept ({type(exc).__name__}: {exc})")
+    return result
+
+
+class PdfConvertIn(BaseModel):
+    filename: str = Field(min_length=1, max_length=200)
+    industry: str = Field(min_length=1, max_length=80)
+    pdf_b64: str = Field(min_length=1, max_length=14_000_000)        # up to 10 MB of PDF, base64 encoded
+
+
+@app.post("/api/admin/ingestion/pdf/convert")
+def admin_ingestion_pdf_convert(req: PdfConvertIn, admin: str = Depends(admin_uid)):
+    """
+    Turn an attached PDF into a DRAFT Markdown document for the administrator to review. Nothing is stored. The draft comes with a
+    fidelity check against the PDF's own text (numbers, invented or dropped wording) and a suggested header; the administrator edits it,
+    confirms they compared it with the original, and stores it through the normal upload route.
+    """
+    from src.ingestion import pdf_to_markdown as p2m
+    from src.ingestion import web_sources
+    name = req.filename.strip()
+    if not web_sources.FILENAME_RE.match(name) or ".." in name or not name.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="The file name must be a plain name ending in .pdf.")
+    try:
+        data = base64.b64decode(req.pdf_b64, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=400, detail="The PDF could not be read (bad encoding).")
+    try:
+        state = _ingestion_state()
+        folder = web_sources.resolve_folder(req.industry, web_sources.list_industries(state.storage))
+        label = web_sources.industry_label(folder, web_sources.baseline_labels(state.storage))
+    except Exception as exc:
+        print(f"[server] industry lookup failed ({type(exc).__name__}: {exc})")
+        folder, label = web_sources.resolve_folder(req.industry, []), ""
+    try:
+        draft = p2m.convert(data, name, industry_label=label)
+    except p2m.PdfError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    print(f"[ingestion] {_user_contact(admin).get('email', '') or admin} converted {name}: fidelity {draft['fidelity']['status']}")
+    return {**draft, "markdown_filename": name[:-4] + ".md", "industry": folder}
+
+
+class IngestionRunIn(BaseModel):
+    mode: Literal["check", "apply"] = "apply"
+
+
+@app.post("/api/admin/ingestion/run", status_code=202)
+def admin_ingestion_run(req: IngestionRunIn, admin: str = Depends(admin_uid)):
+    """Start the real ingestion in the background (apply: the database and a candidate index; check: only what would change)."""
+    from src.ingestion.web_jobs import Busy
+    try:
+        return _ingestion_jobs().start(req.mode, _user_contact(admin).get("email", "") or admin)
+    except Busy as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+
+@app.get("/api/admin/ingestion/runs/{run_pk}")
+def admin_ingestion_run_detail(run_pk: int, admin: str = Depends(admin_uid)):
+    run = ingestion_store.get_run(run_pk)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found.")
+    return run
+
+
+@app.post("/api/admin/ingestion/runs/{run_pk}/seen")
+def admin_ingestion_run_seen(run_pk: int, admin: str = Depends(admin_uid)):
+    if not ingestion_store.mark_seen(run_pk):
+        raise HTTPException(status_code=404, detail="Run not found.")
+    return {"id": run_pk, "seen": True}
+
+
+def _new_use_cases_of(run: Dict[str, Any], storage: Any) -> List[Dict[str, str]]:
+    """The use cases a finished run added ({"title", "industry"}): its new files, named from the last ingested inventory in the bucket. [] on any problem."""
+    try:
+        report = json.loads(run.get("report") or "{}")
+        if report.get("first_run"):
+            return []          # the first run from a new service lists EVERY existing file as new: that is not news for the users
+        new_keys = list(((report.get("files") or {}).get("new")) or [])
+        if not new_keys:
+            return []
+        raw = storage.read("ingestion/baseline/source_inventory.json")
+        records = json.loads(raw.decode("utf-8")) if raw else []
+        by_key: Dict[str, Dict[str, Any]] = {}
+        for r in records:
+            for k in (r.get("document_id"), r.get("object_name")):
+                if k:
+                    by_key[str(k)] = r
+        out = []
+        for key in new_keys:
+            r = by_key.get(str(key)) or {}
+            parts = str(r.get("object_name") or key).split("/")
+            title = r.get("title") or re.sub(r"[-_]+", " ", parts[-1].rsplit(".", 1)[0]).strip().title()
+            industry = r.get("industry") or (re.sub(r"[-_]+", " ", parts[1]).title() if len(parts) > 2 else "")
+            out.append({"title": str(title), "industry": str(industry)})
+        return out
+    except Exception as exc:
+        print(f"[server] new use cases not listed ({type(exc).__name__}: {exc})")
+        return []
+
+
+def _announce_new_use_cases(run: Dict[str, Any]) -> None:
+    """When an index goes live, tell the users which use cases are new (name and industry). Never breaks the promotion."""
+    try:
+        items = _new_use_cases_of(run, _ingestion_state().storage)
+        if items:
+            added = library_updates.record_added(items, run.get("run_id", ""))
+            print(f"[server] {added} new use case(s) announced to users")
+    except Exception as exc:
+        print(f"[server] new use cases not announced: {exc}")
+
+
+class IngestionPromoteIn(BaseModel):
+    run_pk: int
+
+
+@app.post("/api/admin/ingestion/promote")
+def admin_ingestion_promote(req: IngestionPromoteIn, admin: str = Depends(admin_uid)):
+    """Make a finished run's index the one the service searches (kept across restarts). Only an explicit action does this."""
+    from src.ingestion import live_index
+    run = ingestion_store.get_run(req.run_pk)
+    if run is None or not run.get("candidate_ready"):
+        raise HTTPException(status_code=404, detail="That run has no index waiting to be made live.")
+    who = _user_contact(admin).get("email", "") or admin
+    try:
+        entry = live_index.promote(run["run_id"], _ingestion_state(), who)
+    except live_index.PromotionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    ingestion_store.mark_promoted(req.run_pk, who)
+    _announce_new_use_cases(run)
+    return {"live": entry}
+
+
+@app.post("/api/admin/ingestion/rollback")
+def admin_ingestion_rollback(admin: str = Depends(admin_uid)):
+    """Undo the last "make live": back to the previous ingested index, or to the one baked into the image."""
+    from src.ingestion import live_index
+    who = _user_contact(admin).get("email", "") or admin
+    try:
+        result = live_index.rollback(_ingestion_state(), who)
+    except live_index.PromotionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    for run in ingestion_store.list_runs(100):
+        if run["run_id"] == result["undone"]:
+            ingestion_store.clear_promotion(run["id"])
+    library_updates.remove_run(result["undone"])         # those use cases are no longer live: their notices go too
+    return result
 
 
 class BugStatusIn(BaseModel):
@@ -1259,19 +1696,22 @@ def _assemble_turn_response(
     # The user was told to contact the administrator (declined), given ideas, or asked what they want to achieve,
     # because the library has no use case for this: the administrator is told someone wants it.
     # (Not for a rework of an earlier answer: "make it shorter" is not a new request for anything.)
-    _is_rework = getattr(conv_resp, "route", "") in ("rework", "detail", "analysis")
-    _asked_outcome = None
-    if _is_rework:
-        pass
-    elif grounded.out_of_scope and (grounded.error or "") == OUTSIDE_LIBRARY_ERROR:
-        _asked_outcome = "declined"
-    elif grounded.out_of_scope and (grounded.error or "") == NEEDS_GOAL_ERROR:
-        _asked_outcome = "needs_goal"
-    elif grounded.intent == "CAPABILITY_IDEAS":
-        _asked_outcome = "ideas"
-    if _asked_outcome:
-        _who = _user_contact(uid)
-        request_store.record_request(uid, _who.get("email", ""), _who.get("name", ""), req.query, _asked_outcome)
+    _asked_outcome = _request_outcome(grounded, getattr(conv_resp, "route", ""))
+    if _asked_outcome in request_store.RECORDED_OUTCOMES:
+        # Only a NEW use case with a topic needs the administrator. What is saved is the topic: a reply to the assistant's own question
+        # ("skip"), a [QA] test message, or a message with nothing in it is not a request, a follow-up is about the topic it follows, and a pasted
+        # document is shortened. ("What do you want to achieve?" is a question back to the user: their answer is the request.)
+        _resolved = getattr(conv_resp, "resolved_query", None)
+        _follow_up = getattr(getattr(_resolved, "turn_intent", None), "value", "") in ("CONTINUE_PREVIOUS", "TOPIC_FOLLOWUP", "DEEPER_SYNTHESIS")
+        _topic = request_store.topic_for(req.query, getattr(_resolved, "standalone_query", ""), _follow_up)
+        _material = _attachment_dicts(req)
+        if _material and not request_store.is_test_message(req.query):
+            # Material was attached and the library has nothing close: the administrator is told what the material is about
+            # (a short brief written from it), not just "find me relevant use cases for this". The file text is not kept here.
+            _record_material_request(uid, _material, req.query, _asked_outcome)
+        elif _topic:
+            _who = _user_contact(uid)
+            request_store.record_request(uid, _who.get("email", ""), _who.get("name", ""), _topic, _asked_outcome)
 
     _context_payload = None   # full chunk text is no longer returned (see evidence payload note)
 
@@ -1444,18 +1884,22 @@ def generate_pitch_stream(request: Request, req: GenerateRequest, uid: str = Dep
 
     def work(emit, cancel):
         emit("status", {"stage": "starting", "label": "Starting"})
-        conv_resp = process_conversation_turn(
-            user_query=req.query.strip(),
-            conversation_id=_conv_key(uid, session_id),
-            filters=_sanitize_filters(req.filters),
-            top_k=cfg.DEFAULT_TOP_K,
-            top_n=cfg.DEFAULT_TOP_N,
-            progress=lambda stage, label: emit("status", {"stage": stage, "label": label}),
-            on_delta=lambda text: emit("delta", {"text": text}),
-            cancel_event=cancel,
-            sender=_user_contact(uid),
-            attachments=_attachment_dicts(req),
-        )
+        try:
+            conv_resp = process_conversation_turn(
+                user_query=req.query.strip(),
+                conversation_id=_conv_key(uid, session_id),
+                filters=_sanitize_filters(req.filters),
+                top_k=cfg.DEFAULT_TOP_K,
+                top_n=cfg.DEFAULT_TOP_N,
+                progress=lambda stage, label: emit("status", {"stage": stage, "label": label}),
+                on_delta=lambda text: emit("delta", {"text": text}),
+                cancel_event=cancel,
+                sender=_user_contact(uid),
+                attachments=_attachment_dicts(req),
+                quota=UserQuota(uid, session_id),
+            )
+        except DeliverableQuotaExceeded as exc:
+            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=exc.message)
         return _assemble_turn_response(
             req, uid, session_id, conv_resp, should_persist=lambda: not cancel.is_set(),
             progress=lambda stage, label: emit("status", {"stage": stage, "label": label}),
@@ -1510,6 +1954,13 @@ def revise_deliverable(request: Request, req: ReviseDeliverableRequest, uid: str
         )
 
     def work(emit, cancel):
+        # Revising or regenerating a deliverable is free as far as the daily allowance goes, but one item can only be revised so often a day.
+        kind = deliverable_quota.kind_of(req.deliverable_type)
+        if kind:
+            try:
+                deliverable_quota.use_revision(uid, kind, deliverable_quota.item_key(req.session_id, req.original_query))
+            except DeliverableQuotaExceeded as exc:
+                raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=exc.message)
         emit("status", {"stage": "starting", "label": "Starting"})
         result = execute_revision(
             action=req.action,

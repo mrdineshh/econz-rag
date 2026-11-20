@@ -261,6 +261,19 @@ test('a conversational reply is never badged "Evidence-backed"', () => {
   assert.doesNotMatch(out, /Evidence-backed/);
 });
 
+test('"send this to the team" is offered only for attached material the library has nothing close to', () => {
+  const answer = (badge, attachments) => ({
+    id: 9, user_query: 'find me relevant use cases for this', loading: false, retrieval_verdict: 'MATCH', attachments,
+    response: { rag_response: 'Body', user_facing: { formatted_markdown: 'Body text here', status_badge: badge } },
+  });
+  const files = [{ name: 'brief.txt', text: 'Customer brief: a tea estate wants a picker app.' }];
+  assert.match(render(answer('Out of Scope', files)), /Send this to the team as a proposed new case/);
+  assert.match(render(answer('Ideas from existing capabilities', files)), /Send this to the team/);
+  assert.doesNotMatch(render(answer('Out of Scope', undefined)), /Send this to the team/);          // nothing was attached
+  assert.doesNotMatch(render(answer('Grounded Case Library', files)), /Send this to the team/);     // the library covered it
+  assert.doesNotMatch(render(answer('Out of Scope', [{ name: 'empty.txt', text: '' }])), /Send this to the team/);
+});
+
 test('a knowledge-base answer shows the badge the server computed, and falls back only when absent', () => {
   const rag = (badge) => ({
     id: 5, user_query: 'q', loading: false, retrieval_verdict: 'MATCH',

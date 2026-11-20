@@ -155,6 +155,15 @@ class GroundedResponse(BaseModel):
         ),
     )
 
+    library_support: Optional[float] = Field(
+        default=None,
+        description=(
+            "How well the answer's claims are backed by the library text they cite (0 to 1: the average share of each claim's words found in its "
+            "cited chunks; a claim citing nothing counts 0), measured on the model's own wording. Below LIBRARY_SUPPORT_MIN the answer counts as "
+            "composed rather than found. None: not measured (decide from the answer itself)."
+        ),
+    )
+
     # ── Validation ────────────────────────────────────────────────────────────
     is_grounded: bool = Field(
         True,
@@ -163,6 +172,15 @@ class GroundedResponse(BaseModel):
     out_of_scope: bool = Field(
         False,
         description="True only when the EvidencePackage is empty/irrelevant (not the same as UNSUPPORTED).",
+    )
+
+    # ── Ideas: the existing library cases they were related to ────────────────
+    related_cases: List[Dict[str, str]] = Field(
+        default_factory=list,
+        description=(
+            "For ideas from existing capabilities: the library use cases the new need was related to, each "
+            "{title, industry, job} where job is what that case's technique would do for the new need. Set by the pipeline."
+        ),
     )
 
     # ── Python-assembled metadata (never from LLM) ────────────────────────────

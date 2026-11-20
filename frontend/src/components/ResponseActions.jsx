@@ -2,14 +2,15 @@
  * src/components/ResponseActions.jsx
  * Compact action row under an answer: Copy, Regenerate, Revise with AI, and the useful / not useful
  * feedback buttons. Regenerate asks the same question again; Revise with AI puts a starter in the composer.
- * A "not useful" rating asks what was wrong (optional): the administrator reviews rated answers.
+ * A "not useful" rating asks what the user expected (optional): the server checks it against the library and either
+ * uses it as guidance for similar questions or reports the gap to the administrator.
  */
 
 import { useState } from 'react';
 import { Icon } from './Icon.jsx';
 import { sendFeedback } from '../lib/api.js';
 
-const SHARED_NOTE = 'Your rating, this answer and your note are shared with the administrator.';
+const SHARED_NOTE = 'We check your note against our library. If it is there, later answers to similar questions use it. If not, the administrator is told.';
 
 export function ResponseActions({ sessionId, turnNumber, text, onCopy, onRegenerate, onRevise }) {
   const [rating, setRating] = useState('');
@@ -86,11 +87,11 @@ export function ResponseActions({ sessionId, turnNumber, text, onCopy, onRegener
 
       {askWhy && (
         <form className="feedback-why" onSubmit={sendReason}>
-          <label className="feedback-why-label" htmlFor={`why-${turnNumber}`}>What was wrong? <span>(optional)</span></label>
+          <label className="feedback-why-label" htmlFor={`why-${turnNumber}`}>What did you expect instead? <span>(optional)</span></label>
           <div className="feedback-why-row">
             <input
               id={`why-${turnNumber}`} type="text" className="feedback-why-input" value={why} maxLength={500}
-              placeholder="For example: it should have been a library answer, a fact is wrong, too long…"
+              placeholder="For example: I expected the cost savings, a shorter answer, or a bank example…"
               onChange={(e) => setWhy(e.target.value)} autoFocus
             />
             <button type="submit" className="btn-pill btn-pill--primary">Send</button>

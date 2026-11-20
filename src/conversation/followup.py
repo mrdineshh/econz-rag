@@ -158,6 +158,31 @@ def refinement_kind(query: str) -> str:
     return "other"
 
 
+# Words that can sit in a request for a deliverable without naming what it is ABOUT: verbs, articles, politeness, the audience.
+_OWN_SUBJECT_FILLER = frozenset("""
+prepare prepared make create write draft generate build give get need want needs wanted i me my we us a an the some please can could
+would you like to for of on about up put together ready now also and then just sales use case cases usecase usecases one new quick
+short brief simple client clients customer customers prospect prospects team leadership executive executives cfo ceo cto cio cmo
+""".split())
+
+
+def is_subjectless_deliverable_request(text: str) -> bool:
+    """
+    True for a short request for a pitch / email / deck / document that names NO topic of its own ("Prepare a sales pitch",
+    "write an email", "a sales pitch use cases"). Right after an answer it can only mean "about that", so searching the library
+    for the literal words ("sales pitch use cases" finds the sales-research use case) answers the wrong question.
+    A message that names a subject ("a pitch for a retail bank", "an email about fraud detection") is not subjectless.
+    """
+    from src.conversation import deliverable_vocabulary as vocabulary
+    text = (text or "").strip()
+    words = re.findall(r"[a-z0-9']+", text.lower())
+    if not words or len(words) > 12 or not vocabulary.detect_types(text):
+        return False
+    deliverable_words = {w for kind in vocabulary._load()["kinds"] for phrase in kind["words"]
+                         for w in re.findall(r"[a-z0-9']+", phrase.lower())}
+    return not [w for w in words if w not in _OWN_SUBJECT_FILLER and w not in deliverable_words]
+
+
 def word_count(text: str) -> int:
     return len(re.findall(r"\S+", text or ""))
 
@@ -187,8 +212,10 @@ def refinement_constraint(kind: str, previous_words: int, strict: bool = False) 
         return (
             "Constraint: ELABORATE properly: roughly 2 to 3 times the previous length. Keep the Challenge / Solution / Outcome "
             "bullets and use ALL of the evidence provided (it now includes additional related sources), giving every concrete "
-            "detail it states. Then add SEPARATE claims (each its own bullet, never inside another claim) labelled \"How it works:\" (the steps, in order), \"What it takes:\" (the data, "
-            "systems and people needed) and \"In practice:\" (a short illustrative scenario). Facts stated in the evidence are "
+            "detail it states, but write the Solution as what it does for the customer's people (never a list of tools or services). Then add SEPARATE claims (each its own bullet, never inside another claim) labelled "
+            "\"How it works:\" (what happens for the customer's people, step by step, in everyday words: what they see, decide and get; never which tool does what), "
+            "\"What it takes:\" (what the customer needs to have ready, such as their data, their people and approvals, in everyday words; no list of cloud services) and "
+            "\"In practice:\" (a short illustrative scenario about the customer's own people). Facts stated in the evidence are "
             "level FACT. Reasoned explanation that builds on the evidence (how the pieces fit, what to consider, an example) is "
             "level DERIVED and must cite the chunk it builds on. Never invent customers, figures or capabilities the evidence "
             "does not support."
@@ -228,13 +255,14 @@ def _norm_words(text: str) -> str:
     return " ".join(re.findall(r"[a-z0-9]+", (text or "").lower()))
 
 
-def section_for_mention(turn, query: str):
+def section_for_mention(turn, query: str, require_verb: bool = True):
     """
     The section of `turn`'s answer that the user names ("brief me more about 'AI Sales Research Assistant for Telecom
     Sales'"), or None. The whole title has to appear in the request (at least two words), so a new question that merely
-    shares a word with an earlier answer is never taken for a follow-up.
+    shares a word with an earlier answer is never taken for a follow-up. `require_verb=False` is for a request that is
+    already known to be about the last answer (for example a deck on it), where no "tell me more" wording is needed.
     """
-    if not _ASKS_FOR_MORE_RE.search(query or ""):
+    if require_verb and not _ASKS_FOR_MORE_RE.search(query or ""):
         return None
     asked = set(_norm_words(query).split())
     best, best_size = None, 0
@@ -277,11 +305,21 @@ def previous_answer_turn(state) -> Optional[object]:
     return None
 
 
+def asked_line(turn) -> str:
+    """The question the assistant ended `turn` with, as one context line ("" when there was none), so it is not asked again."""
+    follow_up = (getattr(getattr(turn, "grounded_response", None), "follow_up", "") or "").strip()
+    return f"Assistant asked: {follow_up}" if follow_up else ""
+
+
 def build_conversation_context(state, max_turns: int = 2, answer_chars: int = 450) -> str:
     """
     "User said / Assistant said" for the last few turns, oldest first. Empty when there is no history.
     Chat pleasantries are skipped: they say nothing about what the user is trying to do.
     """
+    from src.config import cfg
+    if cfg.CONVERSATION_MEMORY:       # one shared memory (pinned facts, earlier one-liners, recent turns) within a size budget
+        from src.conversation.memory import conversation_memory
+        return conversation_memory(state, budget_chars=cfg.CONVERSATION_MEMORY_CHARS, recent_turns=max(3, max_turns), answer_chars=max(700, answer_chars))
     lines: List[str] = []
     turns = [t for t in (getattr(state, "turns", []) or []) if assistant_text_of(t, 1)]
     for turn in turns[-max_turns:]:
@@ -290,4 +328,6 @@ def build_conversation_context(state, max_turns: int = 2, answer_chars: int = 45
             continue
         lines.append(f"User: {turn.user_query.strip()}")
         lines.append(f"Assistant: {assistant_text_of(turn, answer_chars)}")
+        if asked_line(turn):
+            lines.append(asked_line(turn))
     return "\n".join(lines)

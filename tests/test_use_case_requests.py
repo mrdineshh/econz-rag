@@ -118,11 +118,39 @@ def test_a_request_answered_with_ideas_is_also_passed_on(server_module, monkeypa
     assert req["outcome"] == "ideas"                                   # the library still has no use case for it
 
 
-def test_a_topic_with_no_stated_goal_is_passed_on_too(server_module, monkeypatch):
-    # The user is asked what they want to achieve, but they also wanted something the library does not have.
-    _ask(server_module, monkeypatch, "user-1", _needs_goal())
+def _no_match(query=ASK, error=""):
+    """Out of scope for another reason: nothing in the library matched (empty error), or only a limitation notice."""
+    claim = CitedClaim(text="No relevant documents found in knowledge base.", level=EvidenceLevel.UNSUPPORTED, chunk_ids=[])
+    return GroundedResponse(
+        query=query, intent="OUT_OF_SCOPE", sections=[GroundedSection(label="Response", claims=[claim])],
+        is_grounded=False, out_of_scope=True, error=error, chunk_ids_used=[],
+        evidence_summary={"FACT": 0, "DERIVED": 0, "UNSUPPORTED": 1, "total": 1}, generation_model="fake", generation_latency_ms=1.0,
+    )
+
+
+@pytest.mark.parametrize("error", ["", "LIMITATION: insufficient evidence for cross-domain synthesis."])
+def test_every_kind_of_out_of_scope_answer_is_passed_on(server_module, monkeypatch, error):
+    _ask(server_module, monkeypatch, "user-1", _no_match(error=error))
     [req] = _inbox(server_module)["requests"]
-    assert req["outcome"] == "needs_goal" and req["request"] == ASK
+    assert req["outcome"] == "no_match" and req["request"] == ASK and req["user_email"] == "asha@econz.net"
+
+
+def test_the_outcome_of_each_kind_of_answer():
+    from api.server import _request_outcome
+    assert _request_outcome(_declined()) == "declined"
+    assert _request_outcome(_no_match()) == "no_match"
+    assert _request_outcome(_needs_goal()) == "needs_goal"
+    assert _request_outcome(_ideas()) == "ideas"
+    assert _request_outcome(_normal()) is None
+    for route in ("rework", "detail", "analysis"):                    # a rework of an earlier answer is not a new request
+        assert _request_outcome(_declined(), route) is None and _request_outcome(_no_match(), route) is None
+
+
+def test_a_topic_with_no_stated_goal_is_not_passed_on_until_the_user_answers(server_module, monkeypatch):
+    # "What do you want to achieve?" is a question back to the user, not yet a request for anything. Their answer is (see
+    # tests/test_request_filtering.py); recording the question as well filled the administrator's list with things nobody asked for.
+    _ask(server_module, monkeypatch, "user-1", _needs_goal())
+    assert _inbox(server_module, "all")["requests"] == []
 
 
 def test_ordinary_answers_are_not_passed_on(server_module, monkeypatch):
@@ -224,4 +252,5 @@ def test_the_same_request_in_different_words_forms_is_the_same_key():
 def test_nothing_is_recorded_for_an_empty_request_or_an_unknown_outcome(server_module):
     request_store.record_request("u", "e", "n", "   ", "declined")
     request_store.record_request("u", "e", "n", "something real", "mystery")
+    request_store.record_request("u", "e", "n", "a real topic about legal bylaws", "needs_goal")       # a question back, not a request
     assert request_store.list_requests("all")["requests"] == []

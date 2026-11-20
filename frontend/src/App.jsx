@@ -19,10 +19,13 @@ import {
   extractAttachment,
   fetchMe,
   fetchAdminSummary,
+  fetchIngestionSummary,
   fetchDriveStatus,
   connectGoogleDrive,
   disconnectDrive,
   uploadDeliverableToDrive,
+  fetchNotices,
+  markNoticesSeen,
 } from './lib/api.js';
 import { StreamCancelledError } from './lib/sse.js';
 import { classifyFailure } from './lib/errors.js';
@@ -39,8 +42,9 @@ import { ProfilePanel } from './components/ProfilePanel.jsx';
 import { ContextPanel } from './components/ContextPanel.jsx';
 import { AdminBugsPanel } from './components/AdminBugsPanel.jsx';
 import { AdminRequestsPanel } from './components/AdminRequestsPanel.jsx';
-import { AdminReviewsPanel } from './components/AdminReviewsPanel.jsx';
-import { waitingToast } from './lib/requests.js';
+import { AdminIngestionPanel } from './components/AdminIngestionPanel.jsx';
+import { finishedToast } from './lib/ingestion.js';
+import { noticeToast, waitingToast } from './lib/requests.js';
 import { likelySignedIn, rememberSession, signInMessage } from './lib/signIn.js';
 import { bugContext as buildBugContext } from './lib/bugReport.js';
 import { latestAnsweredTurn } from './lib/contextData.js';
@@ -98,9 +102,10 @@ export default function App() {
   const [openBugs, setOpenBugs] = useState(0);
   const [openRequests, setOpenRequests] = useState(0);   // use cases people are waiting for (administrator only)
   const [requestsOpen, setRequestsOpen] = useState(false);
-  const [openReviews, setOpenReviews] = useState(0);     // rated answers waiting for the administrator's verdict
-  const [reviewsOpen, setReviewsOpen] = useState(false);
   const lastRequestsRef = useRef(null);                  // the count at the last check, to tell what is new
+  const [ingestionOpen, setIngestionOpen] = useState(false);
+  const [ingestion, setIngestion] = useState({ running: false, unseen: 0, candidate_ready: false, latest: null });  // knowledge ingestion (administrator only)
+  const lastIngestionRef = useRef(null);                 // the summary at the last check, to tell when a run has finished
   const [submitting, setSubmitting] = useState(false);
   const threadRef = useRef(null);
   const threadInnerRef = useRef(null);
@@ -156,10 +161,8 @@ export default function App() {
       setIsAdmin(false);
       setOpenBugs(0);
       setOpenRequests(0);
-      setOpenReviews(0);
       setAdminOpen(false);
       setRequestsOpen(false);
-      setReviewsOpen(false);
       return undefined;
     }
     let alive = true;
@@ -168,6 +171,32 @@ export default function App() {
       .catch(() => { if (alive) setIsAdmin(false); });      // not being able to tell means: a normal user
     return () => { alive = false; };
   }, [user]);
+
+  // ── Everyone is told when use cases are added to the library ─────────────────
+  // On sign-in, and again when the window is focused: use cases added since this person last looked are announced once in a toast
+  // (their names and industries); the last 15 days stay listed under "New in the library" in the Context panel.
+  const [notices, setNotices] = useState(null);
+  useEffect(() => {
+    if (!user) { setNotices(null); return undefined; }
+    let alive = true;
+    const check = async () => {
+      try {
+        const found = await fetchNotices();
+        if (!alive) return;
+        setNotices(found);
+        const line = noticeToast(found.new);
+        if (line) {
+          showToast(line, 10000);
+          markNoticesSeen().catch(() => {});
+        }
+      } catch {
+        /* a missed check is fine: the next one will catch up */
+      }
+    };
+    check();
+    window.addEventListener('focus', check);
+    return () => { alive = false; window.removeEventListener('focus', check); };
+  }, [user, showToast]);
 
   // ── The administrator is told when someone is waiting ────────────────────────
   // On opening the app, and then every minute and whenever the window is focused again: how many bug reports and
@@ -181,7 +210,6 @@ export default function App() {
         if (!alive) return;
         setOpenBugs(summary.open_bugs || 0);
         setOpenRequests(summary.open_requests || 0);
-        setOpenReviews(summary.open_reviews || 0);
         const news = waitingToast(summary.open_requests || 0, lastRequestsRef.current);
         lastRequestsRef.current = summary.open_requests || 0;
         if (news) showToast(news, 7000);
@@ -195,6 +223,31 @@ export default function App() {
     window.addEventListener('focus', poll);
     return () => { alive = false; clearInterval(timer); window.removeEventListener('focus', poll); };
   }, [isAdmin, showToast]);
+
+  // ── The administrator is told when an ingestion has finished ─────────────────
+  // Checked every 20 seconds while a run is going (a minute otherwise) and whenever the window is focused again. When a run has
+  // finished since the last look, a toast says what it did; the badge stays until the administrator has opened the panel.
+  const refreshIngestion = useCallback(async () => {
+    try {
+      const summary = await fetchIngestionSummary();
+      const news = finishedToast(summary, lastIngestionRef.current);
+      lastIngestionRef.current = summary;
+      setIngestion(summary);
+      if (news) showToast(news, 10000);
+    } catch {
+      /* a missed check is fine: the next one will catch up */
+    }
+  }, [showToast]);
+
+  const ingestionRunning = Boolean(ingestion.running);
+  useEffect(() => {
+    if (!isAdmin) return undefined;
+    lastIngestionRef.current = null;              // the first look announces a finished run the administrator has not seen
+    refreshIngestion();
+    const timer = setInterval(refreshIngestion, ingestionRunning ? 20000 : 60000);
+    window.addEventListener('focus', refreshIngestion);
+    return () => { clearInterval(timer); window.removeEventListener('focus', refreshIngestion); };
+  }, [isAdmin, ingestionRunning, refreshIngestion]);
 
   // ── Google Drive Connection Management ─────────────────────────────────────
   useEffect(() => {
@@ -692,7 +745,7 @@ export default function App() {
           onOpenProfile={() => setProfileOpen(true)}
           contextOpen={contextOpen}
           onToggleContext={() => setContextOpen((o) => !o)}
-          alertCount={isAdmin ? openBugs + openRequests + openReviews : 0}
+          alertCount={isAdmin ? openBugs + openRequests + (ingestion.unseen || 0) : 0}
         />
 
         <div className="thread" ref={threadRef} onScroll={handleThreadScroll} role="main" aria-label="Conversation thread">
@@ -757,18 +810,20 @@ export default function App() {
         onOpenAdmin={() => setAdminOpen(true)}
         openRequests={openRequests}
         onOpenRequests={() => setRequestsOpen(true)}
-        openReviews={openReviews}
-        onOpenReviews={() => setReviewsOpen(true)}
+        ingestion={ingestion}
+        onOpenIngestion={() => setIngestionOpen(true)}
+        notices={notices}
       />
 
       {isAdmin && (
-        <AdminReviewsPanel
-          open={reviewsOpen}
-          onClose={() => setReviewsOpen(false)}
-          onCountsChange={(counts) => setOpenReviews(counts?.pending || 0)}
+        <AdminIngestionPanel
+          open={ingestionOpen}
+          onClose={() => setIngestionOpen(false)}
+          onChanged={refreshIngestion}
           showToast={showToast}
         />
       )}
+
 
       {isAdmin && (
         <AdminBugsPanel

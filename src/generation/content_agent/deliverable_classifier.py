@@ -370,6 +370,7 @@ def _llm_pass(query: str) -> Tuple[List[DeliverableType], List[DeliverableType],
             config={
                 "system_instruction": _LLM_SYSTEM,
                 "response_mime_type": "application/json",
+                "temperature": 0.0,                      # a classification: same input, same answer
                 **__import__("src.utils.gemini_client", fromlist=["thinking_kwargs"]).thinking_kwargs(_model),
             },
         )

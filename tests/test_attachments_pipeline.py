@@ -18,7 +18,9 @@ from src.retrieval.retrieval_pipeline import EvidenceItem, EvidencePackage
 
 BRIEF = "Digital Campus on Google Cloud 4.0 makes every student and faculty member AI-ready."
 ATTACHMENTS = [{"name": "dcgc.pptx", "text": BRIEF}]
-QUERY = "Can you create a use case around this?"
+# An ordinary question about the user's material. ("Create a use case around this" is no longer carried out: the system finds
+# existing use cases and capabilities, it does not write new ones. See tests/test_no_use_case_creation.py.)
+QUERY = "Can you explain what this is about and who it is for?"
 
 
 def _item(chunk_id, doc_id):
@@ -197,8 +199,9 @@ def test_the_exact_dcgc_message_from_the_screenshot_is_refused_not_answered_with
 
 
 def test_without_an_attachment_an_uncovered_request_is_still_refused():
-    resp, seen, gen, _ = _run(ScopeVerdict("NONE", reasoning="not covered"), None)
+    request = "Can you create a use case around Digital Campus on Google Cloud?"
+    resp, seen, gen, _ = _run(ScopeVerdict("NONE", reasoning="not covered"), None, query=request)
     assert resp.grounded_response.out_of_scope
     assert "administrator" in resp.grounded_response.sections[0].claims[0].text
     assert gen.call_count == 0 and "evidence" not in seen             # no generation call was made
-    assert seen["understood"] == QUERY                                # nothing was added to the request
+    assert seen["understood"] == request                              # nothing was added to the request

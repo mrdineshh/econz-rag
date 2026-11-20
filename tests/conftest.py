@@ -33,7 +33,7 @@ def pytest_configure(config):
 @pytest.fixture(autouse=True)
 def _test_profile(monkeypatch, request):
     if PROFILE == "production":
-        for name in ("UNDERSTANDING_MODE", "CAPABILITY_IDEAS", "REVIEW_GUIDANCE"):
+        for name in ("UNDERSTANDING_MODE", "CAPABILITY_IDEAS", "REVIEW_GUIDANCE", "FEEDBACK_LEARNING"):
             monkeypatch.delenv(name, raising=False)        # the live service's defaults
         if request.node.get_closest_marker("offline_profile_only"):
             pytest.skip("relies on the offline test settings")
@@ -45,6 +45,8 @@ def _test_profile(monkeypatch, request):
         monkeypatch.setenv("CAPABILITY_IDEAS", "false")
         # Looking up reviewed answers reads the database; tests of that turn it on and use a temporary one.
         monkeypatch.setenv("REVIEW_GUIDANCE", "false")
+        # Checking a user's written expectation searches the library and asks a model; tests of that fake both.
+        monkeypatch.setenv("FEEDBACK_LEARNING", "false")
 
 
 @pytest.fixture(autouse=True)

@@ -907,11 +907,18 @@ def get_turn_snapshot(session_id: str, user_id: str, number: int) -> dict[str, A
     response = turn.get("response") or {}
     facing = response.get("user_facing") or {}
     sources = [str(s) for s in (turn.get("sources") or []) if isinstance(s, (str, int))]
+    # The evidence the answer cited (references only, never chunk text), so a reviewer can see what it was built from.
+    drawer = ((response.get("provenance") or {}).get("evidence_drawer")) or []
+    evidence_refs = [
+        {"chunk_id": d.get("chunk_id"), "document_id": d.get("document_id") or d.get("doc_id"), "section": d.get("section")}
+        for d in drawer if isinstance(d, dict)
+    ]
     return {
         "query": str(turn.get("user_query") or ""),
         "answer": str(facing.get("formatted_markdown") or response.get("chat_response") or ""),
         "badge": str(facing.get("status_badge") or response.get("status_badge") or ""),
         "sources": sources,
+        "evidence_refs": evidence_refs,
     }
 
 

@@ -1,6 +1,6 @@
-import test from 'node:test';
+﻿import test from 'node:test';
 import assert from 'node:assert/strict';
-import { demandNote, requestMailto, waitingToast, whoIsWaiting } from '../src/lib/requests.js';
+import { demandNote, keptUntil, noticeToast, requestMailto, waitingToast, whoIsWaiting } from '../src/lib/requests.js';
 
 test('who is waiting is named as well as the data allows', () => {
   assert.equal(whoIsWaiting({ user_name: 'Asha', user_email: 'asha@econz.net' }), 'Asha (asha@econz.net)');
@@ -40,4 +40,30 @@ test('how much a gap is wanted is shown', () => {
   assert.equal(demandNote({ asked_count: 3, also_asked_by: 0 }), 'Asked 3 times');
   assert.equal(demandNote({ asked_count: 1, also_asked_by: 1 }), 'Also asked by 1 other person');
   assert.equal(demandNote({ asked_count: 2, also_asked_by: 4 }), 'Asked 2 times, also asked by 4 other people');
+});
+
+
+test('users are told which use cases were added, with name and industry', () => {
+  assert.equal(noticeToast([{ title: 'HR Recruitment Agent', industry: 'Human Resources' }]), 'New in the library: HR Recruitment Agent (Human Resources)');
+  assert.equal(
+    noticeToast([{ title: 'A', industry: 'Retail' }, { title: 'B', industry: 'BFSI' }, { title: 'C', industry: 'Health' }, { title: 'D', industry: 'Health' }]),
+    'New in the library: A (Retail), B (BFSI) and 2 more',
+  );
+  assert.equal(noticeToast([{ title: 'No industry' }]), 'New in the library: No industry');
+  assert.equal(noticeToast([]), '');
+  assert.equal(noticeToast(undefined), '');
+  assert.equal(noticeToast([null, {}]), '');
+});
+
+test('a use case the person asked for is said first', () => {
+  const line = noticeToast([{ title: 'Loyalty', industry: 'Retail' }, { title: 'HR Agent', industry: 'HR', asked_by_you: true }]);
+  assert.equal(line, 'A use case you asked for is now in the library: HR Agent (HR) and 1 more');
+  assert.match(noticeToast([{ title: 'A', industry: 'X', asked_by_you: true }, { title: 'B', industry: 'Y', asked_by_you: true }]), /^Use cases you asked for are now in the library: A \(X\), B \(Y\)$/);
+});
+
+test('the day the kept material is deleted is shown, or nothing', () => {
+  assert.match(keptUntil('2026-12-05T10:00:00+00:00'), /5/);
+  assert.equal(keptUntil(''), '');
+  assert.equal(keptUntil('not a date'), '');
+  assert.equal(keptUntil(undefined), '');
 });
