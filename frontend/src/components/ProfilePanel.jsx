@@ -7,20 +7,35 @@
 
 import { useEffect, useRef } from 'react';
 import { Icon } from './Icon.jsx';
+import { DriveLogo } from './BrandLogos.jsx';
 import { Avatar } from './Avatar.jsx';
+import { ingestionBadge } from '../lib/ingestion.js';
+import { statusChip } from '../lib/myRequests.js';
 
-function DriveLogo() {
+/** "Admin" or "User": decided by the server (never by the browser), shown beside the name. */
+function RoleTag({ isAdmin }) {
   return (
-    <svg width="18" height="18" viewBox="0 0 87.3 78" fill="none" aria-hidden="true">
-      <path d="m6.6 66.85 3.85 6.65c.8 1.4 1.95 2.5 3.3 3.3l13.75-23.8H0c0 1.55.4 3.1 1.2 4.5z" fill="#0066DA" />
-      <path d="m43.65 25-13.75-23.8c-1.35.8-2.5 1.9-3.3 3.3l-25.4 44h27.5z" fill="#00AC47" />
-      <path d="m73.55 76.8c1.35-.8 2.5-1.9 3.3-3.3l1.6-2.75 7.65-13.25c.8-1.4 1.2-2.95 1.2-4.5H59.8l6.05 10.5z" fill="#EA4335" />
-      <path d="M43.65 25 57.4 1.2C56.05.4 54.5 0 52.95 0H34.35c-1.55 0-3.1.4-4.45 1.2z" fill="#00832D" />
-      <path d="m59.8 53H27.5L13.75 76.8c1.35.8 2.9 1.2 4.45 1.2h50.9c1.55 0 3.1-.4 4.45-1.2z" fill="#2684FC" />
-      <path d="m73.4 26.5-12.7-22c-.8-1.4-1.95-2.5-3.3-3.3L43.65 25l16.15 28h27.5c0-1.55-.4-3.1-1.2-4.5z" fill="#FFBA00" />
-    </svg>
+    <span className={`role-tag role-tag--${isAdmin ? 'admin' : 'user'}`} title={isAdmin ? 'You can manage requests and knowledge ingestion' : 'Standard access'}>
+      <Icon name={isAdmin ? 'shield' : 'user'} size={12} /> {isAdmin ? 'Admin' : 'User'}
+    </span>
   );
 }
+
+/** A row that opens one of the administrator's tools: icon, title, an optional pill saying what is waiting, an arrow. */
+function AdminRow({ icon, title, pill, onClick }) {
+  return (
+    <li>
+      <button type="button" className="context-row" onClick={onClick}>
+        <span className="context-row-lead"><Icon name={icon} /><span className="context-row-title">{title}</span></span>
+        <span className="context-row-trail">
+          {pill && <span className="pill pill--off" aria-label={pill.label}>{pill.text}</span>}
+          <Icon name="chevronright" className="context-row-icon" />
+        </span>
+      </button>
+    </li>
+  );
+}
+
 
 export function ProfilePanel({
   open,
@@ -31,6 +46,15 @@ export function ProfilePanel({
   onConnectDrive,
   onDisconnectDrive,
   onLogout,
+  isAdmin = false,
+  openRequests = 0,
+  ingestion = null,
+  openBugs = 0,
+  myRequests = [],
+  seenRequests = [],
+  onOpenRequests,
+  onOpenIngestion,
+  onOpenBugs,
 }) {
   const closeRef = useRef(null);
 
@@ -64,10 +88,49 @@ export function ProfilePanel({
           <Avatar user={user} large />
           <div className="profile-name">{name}</div>
           {user?.email && <div className="profile-email">{user.email}</div>}
+          <RoleTag isAdmin={isAdmin} />
         </div>
 
-        <section className="profile-section" aria-label="Google Drive">
-          <div className="profile-section-head">
+        {isAdmin && (
+          <section className="profile-section" aria-label="Administrator">
+            <div className="profile-section-head">
+              <span className="profile-section-title"><Icon name="shield" /> Administrator</span>
+            </div>
+            <ul className="context-list">
+              <AdminRow icon="bulb" title="Use case requests" onClick={onOpenRequests}
+                pill={openRequests > 0 ? { text: `${openRequests} waiting`, label: `${openRequests} waiting` } : null} />
+              <AdminRow icon="file" title="Knowledge ingestion" onClick={onOpenIngestion} pill={ingestionBadge(ingestion)} />
+              <AdminRow icon="bug" title="Bug reports" onClick={onOpenBugs}
+                pill={openBugs > 0 ? { text: `${openBugs} open`, label: `${openBugs} open` } : null} />
+            </ul>
+          </section>
+        )}
+
+        {myRequests.length > 0 && (
+          <section className="profile-section" aria-label="Your requests">
+            <div className="profile-section-head">
+              <span className="profile-section-title"><Icon name="bulb" /> Your requests</span>
+            </div>
+            <ul className="my-requests">
+              {myRequests.slice(0, 6).map((r) => {
+                const chip = statusChip(r);
+                const isNew = r.status === 'handled' && !seenRequests.includes(r.id);
+                return (
+                  <li key={r.id} className="my-request">
+                    <div className="my-request-top">
+                      <span className="my-request-text" title={r.request}>{r.request}</span>
+                      <span className={`pill pill--${chip.tone}`}>{chip.text}</span>
+                    </div>
+                    {r.note && <p className="my-request-note">{r.note}</p>}
+                    {isNew && <span className="my-request-new">New</span>}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+
+        <section className="profile-section" aria-label="Google Drive">          <div className="profile-section-head">
             <span className="profile-section-title"><DriveLogo /> Google Drive</span>
             <span className={`pill ${connected ? 'pill--on' : 'pill--off'}`}>{connected ? 'Connected' : 'Not connected'}</span>
           </div>

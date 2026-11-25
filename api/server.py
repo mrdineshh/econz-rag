@@ -1,4 +1,4 @@
-﻿"""
+"""
 api/server.py
 
 FastAPI backend server for Econz RAG Grounded Pitch Assistant.
@@ -368,6 +368,19 @@ def _attachment_dicts(req: "GenerateRequest") -> Optional[List[Dict[str, str]]]:
     return [{"name": a.name, "text": a.text} for a in req.attachments] if req.attachments else None
 
 
+def _material_of_turn(req: "GenerateRequest", evidence_items: Any) -> Optional[List[Dict[str, str]]]:
+    """The files this answer was written from: the ones sent with the message, or (when the message only points back at them, such as
+    "yes, aim it at a vice chancellor") the file text the answer's own evidence carried."""
+    sent = _attachment_dicts(req)
+    if sent:
+        return sent
+    by_name: Dict[str, List[str]] = {}
+    for item in evidence_items or []:
+        if getattr(item, "doc_type", "") == "user-attachment":
+            by_name.setdefault(getattr(item, "document_title", "") or "attachment", []).append(getattr(item, "content", "") or "")
+    return [{"name": n, "text": "\n\n".join(parts)} for n, parts in by_name.items()] or None
+
+
 class ExtractAttachmentRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
     data_b64: str = Field(..., min_length=1, max_length=(MAX_FILE_BYTES * 4) // 3 + 16)
@@ -510,6 +523,12 @@ def submit_material(req: SubmitMaterialIn, uid: str = Depends(attach_uid)):
     return {"id": request_id, "kept_days": request_store.RETENTION_DAYS}
 
 
+@app.get("/api/requests/mine")
+def my_requests(uid: str = Depends(get_current_uid)):
+    """What became of the use cases this person asked for: waiting, or handled (with the team's note). Only their own."""
+    return {"requests": request_store.my_requests(uid)}
+
+
 @app.get("/api/notices")
 def library_notices(uid: str = Depends(get_current_uid)):
     """Use cases added to the library: what is new since this person last looked, and the last 15 days. `asked_by_you` marks one that matches a request of theirs."""
@@ -535,7 +554,7 @@ class FeedbackRequest(BaseModel):
     reason: str = Field("", max_length=500)
 
 
-def _request_outcome(grounded: Any, route: str = "") -> Optional[str]:
+def _request_outcome(grounded: Any, route: str = "", has_material: bool = False) -> Optional[str]:
     """
     What the user was told when the library had nothing for them, so the administrator can be told someone wants it:
       declined    "outside the use-case library, contact the administrator" (the scope check said so)
@@ -553,6 +572,12 @@ def _request_outcome(grounded: Any, route: str = "") -> Optional[str]:
         return "declined" if error == OUTSIDE_LIBRARY_ERROR else "no_match"
     if getattr(grounded, "intent", "") == "CAPABILITY_IDEAS":
         return "ideas"
+    if has_material:
+        # A use case was drafted from the customer's own file because the library had nothing for it: that is a gap, even though the
+        # answer was not a refusal. (A plain question about the file, which is answered from the file, is not.)
+        from src.generation.render_markdown import is_generated_use_case
+        if is_generated_use_case(grounded):
+            return "declined"
     return None
 
 
@@ -601,7 +626,7 @@ def _learn_from_expectation(uid: str, session_id: str, turn_index: int, question
         result = check(question, answer, expectation)
         if not review_store.save_expectation_check(uid, session_id, turn_index, expectation, result["verdict"], result["basis"]):
             return
-        if result["verdict"] == "unsupported":
+        if result["verdict"] == "unsupported" and request_store.looks_like_use_case_request(expectation):
             who = _user_contact(uid)
             request_store.record_request(uid, who.get("email", ""), who.get("name", ""), expectation, "feedback")
     except Exception as exc:
@@ -926,13 +951,23 @@ def admin_ingestion_status(admin: str = Depends(admin_uid)):
     except Exception as exc:
         print(f"[server] industries not listed ({type(exc).__name__}: {exc})")
         industries, labels = [], {}
+    live = live_index.live_status()
+    documents = None
+    try:                                              # the Markdown files in the bucket: what the next ingestion reads
+        documents = int(state.storage.count_objects(f"{web_sources.SOURCES_PREFIX}/", ".md"))
+        if live.get("source") == "candidate":         # when the live index was published, and by whom
+            pointer = state.read_pointer() or {}
+            live = {**live, "promoted_at": pointer.get("promoted_at", ""), "promoted_by": pointer.get("promoted_by", "")}
+    except Exception as exc:
+        print(f"[server] bucket details not read ({type(exc).__name__}: {exc})")
     return {
         "industries": [{"folder": f, "label": web_sources.industry_label(f, labels)} for f in industries],
         "doc_types": list(web_sources.DOC_TYPES),
+        "documents": documents,
         "running": ingestion_store.running_run(),
         "runs": ingestion_store.list_runs(10),
         "candidate": ingestion_store.ready_candidate(),
-        "live": live_index.live_status(),
+        "live": live,
         "unseen": ingestion_store.unseen_count(),
     }
 
@@ -1009,9 +1044,7 @@ def admin_ingestion_pdf_convert(req: PdfConvertIn, admin: str = Depends(admin_ui
     except (binascii.Error, ValueError):
         raise HTTPException(status_code=400, detail="The PDF could not be read (bad encoding).")
     try:
-        state = _ingestion_state()
-        folder = web_sources.resolve_folder(req.industry, web_sources.list_industries(state.storage))
-        label = web_sources.industry_label(folder, web_sources.baseline_labels(state.storage))
+        folder, label = web_sources.folder_and_label(_ingestion_state().storage, req.industry)
     except Exception as exc:
         print(f"[server] industry lookup failed ({type(exc).__name__}: {exc})")
         folder, label = web_sources.resolve_folder(req.industry, []), ""
@@ -1404,7 +1437,8 @@ def _assemble_turn_response(
     # Map output type and markdown formatting
     # ── Intent → (output_type, status_badge) — add new intents here, no elif chains ──
     _INTENT_DISPLAY_MAP = {
-        "CROSS_DOMAIN_SYNTHESIS": ("synthesis", "Cross-domain synthesis"),
+        # (No entry for CROSS_DOMAIN_SYNTHESIS: it is an internal routing signal. An answer of that kind is counted as composed, so it is
+        # shown as "Generated use case" / ideas, or refused; it never carries a badge of its own.)
         "CAPABILITY_IDEAS":       ("synthesis", "Ideas from existing capabilities"),
         "USE_CASE_DISCOVERY":     ("pitch",     "Grounded Case Library"),
         "COMPARISON":             ("chat",      "Comparative Analysis"),
@@ -1455,7 +1489,11 @@ def _assemble_turn_response(
         _cites_attachment = any(
             i.chunk_id in cited_chunk_ids and getattr(i, "doc_type", "") == "user-attachment" for i in evidence_items
         )
-        if is_generated_use_case(grounded) or _cites_attachment:
+        # What the customer's file says is not a use case: a summary of it is labelled as that, whatever it cites.
+        _file_answer = getattr(conv_resp, "route", "") == "file"
+        if _file_answer:
+            status_badge = cfg.FILE_SUMMARY_LABEL
+        elif is_generated_use_case(grounded) or _cites_attachment:
             # Ideas built from existing capabilities (no use case exists for the topic) say so in their own words
             _ideas = grounded.intent == "CAPABILITY_IDEAS" and not _cites_attachment
             status_badge = cfg.IDEAS_LABEL if _ideas else cfg.GENERATED_USE_CASE_LABEL
@@ -1605,6 +1643,7 @@ def _assemble_turn_response(
         evidence_industries=[i.industry for i in evidence_items if i.industry],
         generated_types=[d.type.value for d in _deliverables if getattr(d, "validation_status", "") == "PASS"],
         history_types=_history_types(uid, session_id),
+        has_material=_kind_s == "answer" and any(getattr(i, "doc_type", "") == "user-attachment" for i in evidence_items),
     )
     response_dict["suggestions"] = suggestions
 
@@ -1696,7 +1735,12 @@ def _assemble_turn_response(
     # The user was told to contact the administrator (declined), given ideas, or asked what they want to achieve,
     # because the library has no use case for this: the administrator is told someone wants it.
     # (Not for a rework of an earlier answer: "make it shorter" is not a new request for anything.)
-    _asked_outcome = _request_outcome(grounded, getattr(conv_resp, "route", ""))
+    _material_attached = _material_of_turn(req, evidence_items)
+    _asked_outcome = _request_outcome(grounded, getattr(conv_resp, "route", ""), has_material=bool(_material_attached))
+    if _asked_outcome == "no_match" and not request_store.looks_like_use_case_request(req.query):
+        # Only a use case someone wants and the library lacks is the administrator's to add. "I could not find that" for an
+        # off-topic question, a price or a small-talk message is not.
+        _asked_outcome = None
     if _asked_outcome in request_store.RECORDED_OUTCOMES:
         # Only a NEW use case with a topic needs the administrator. What is saved is the topic: a reply to the assistant's own question
         # ("skip"), a [QA] test message, or a message with nothing in it is not a request, a follow-up is about the topic it follows, and a pasted
@@ -1704,7 +1748,7 @@ def _assemble_turn_response(
         _resolved = getattr(conv_resp, "resolved_query", None)
         _follow_up = getattr(getattr(_resolved, "turn_intent", None), "value", "") in ("CONTINUE_PREVIOUS", "TOPIC_FOLLOWUP", "DEEPER_SYNTHESIS")
         _topic = request_store.topic_for(req.query, getattr(_resolved, "standalone_query", ""), _follow_up)
-        _material = _attachment_dicts(req)
+        _material = _material_attached
         if _material and not request_store.is_test_message(req.query):
             # Material was attached and the library has nothing close: the administrator is told what the material is about
             # (a short brief written from it), not just "find me relevant use cases for this". The file text is not kept here.
@@ -2356,7 +2400,31 @@ def drive_upload_deliverable(req: UploadDeliverableRequest, uid: str = Depends(g
 
 
 # ── Serve Vite React build as SPA (must be LAST — catches all remaining paths) ─
+# Hashed assets (JS/CSS bundles named like index-a1b2c3.js) are immutable:
+# tell browsers to cache them for 1 year.  index.html and the manifest must
+# never be cached so users always get the latest entry-point on a new deploy.
 DIST_DIR = PROJECT_ROOT / "frontend" / "dist"
+
+class _CachingStaticFiles(StaticFiles):
+    """StaticFiles subclass that sets correct Cache-Control headers:
+    - Hashed assets (*/assets/*): immutable, 1 year.
+    - Everything else (index.html, manifest, icons): no-cache so the browser
+      always revalidates and picks up new asset hashes after a deploy.
+    """
+    async def __call__(self, scope, receive, send):
+        async def send_with_cache(message):
+            if message["type"] == "http.response.start":
+                path = scope.get("path", "")
+                is_hashed_asset = "/assets/" in path
+                headers = dict(message.get("headers", []))
+                if is_hashed_asset:
+                    headers[b"cache-control"] = b"public, max-age=31536000, immutable"
+                else:
+                    headers[b"cache-control"] = b"no-cache, no-store, must-revalidate"
+                message = {**message, "headers": list(headers.items())}
+            await send(message)
+        await super().__call__(scope, receive, send_with_cache)
+
 if DIST_DIR.exists():
-    app.mount("/", StaticFiles(directory=DIST_DIR, html=True), name="spa")
+    app.mount("/", _CachingStaticFiles(directory=DIST_DIR, html=True), name="spa")
 

@@ -1,4 +1,4 @@
-﻿"""
+"""
 src/generation/prompt_builder_v2.py
 
 Phase 6: Grounded Prompt Construction
@@ -313,6 +313,16 @@ _USER_MATERIAL_RULES = """
 ## USER-SUPPLIED MATERIAL (evidence with Type: user-attachment)
 The user attached their own material (a brief, document, slides, image description or message). The
 request ("this", "the attached", "it") refers to that material.
+
+**ALWAYS start your answer with a short "Document summary" section** (2 to 3 bullets) that tells the
+user what you understood about the attached file — its type, who it is for, and its main topic — before
+doing anything else. Use plain, direct language. Cite the attachment chunk_id as FACT. These bullets
+describe THEIR material, so they never start with "Challenge:", "Solution:" or "Outcome:": those labels
+are for Econz use cases. Keep this section brief; the user knows their own document.
+
+After the summary section, carry out exactly what was asked (use cases, pitch, explanation, industry
+alignment, one-pager — whatever the request is).
+
 - The use case must be about THEIR subject, audience and goals as the material states them. Take the
   Challenge from the material; name their organisation, programme, products and figures exactly as written.
 - Other evidence (Type: use-cases and similar) is Econz library content, there only to show which Econz
@@ -365,7 +375,7 @@ The library has no use case for the user's topic. You are suggesting IDEAS for h
 - TONE: write the ideas in a confident, constructive voice that shows the idea is achievable. Lead with the benefit and use "can help", "makes it possible to" and "a practical way to". Avoid hedging ("might", "perhaps", "it may be possible") and negative framing ("no", "lack", "cannot", "unfortunately"). Be positive about what is POSSIBLE, but never promise results, figures or timelines, and never claim Econz has already done this for the customer's topic.
 - Never say or imply that Econz has done this for the user's topic. Never invent customers, figures, results, timelines or deployments.
 - Describe only the CAPABILITY. Do not copy the Challenge or wording of an evidence use case about another subject as if it were the user's problem.
-- If the user supplied their own material (a pasted programme description, a brief, a file), do NOT restate or summarise it: they already know it. Use it only to understand their setting and need, and start directly with the ideas. Each idea's section label is a short name for the library capability applied to their setting (for example "AI learning assistant for students and faculty"), never a heading such as "Program Overview".
+- If the user supplied their own material (a pasted programme description, a brief, a file), the "Document summary" section (see USER-SUPPLIED MATERIAL rules above) always comes first. After it, start directly with the ideas. Each idea's section label is a short name for the library capability applied to their setting (for example "AI learning assistant for students and faculty"), never a heading such as "Program Overview".
 - Use only the evidence's capabilities. If none could genuinely help with the need, give NO ideas: return one section "No fitting capability" with a single UNSUPPORTED bullet saying what is missing.
 - A one-sentence `follow_up` asking for the detail that would sharpen the ideas is welcome. No introduction, conclusion, or mention of documents or evidence.
 """

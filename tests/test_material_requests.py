@@ -256,3 +256,28 @@ def test_a_notice_for_an_unreadable_table_is_just_empty(monkeypatch):
     monkeypatch.setattr(library_updates, "get_db_connection", lambda: (_ for _ in ()).throw(RuntimeError("db down")))
     assert library_updates.notices_for("u") == {"new": [], "recent": []}
     assert library_updates.record_added([{"title": "x", "industry": "y"}]) == 0
+
+
+# ── a use case drafted from the customer's file is a gap too, even though it was not a refusal ──────────────────────────
+
+def test_a_use_case_drafted_from_the_customers_file_is_reported_with_a_brief_of_the_file(server_module, monkeypatch):
+    """Seen live (campus guide): 'Generated use case ... Not in the library', and the administrator was told nothing."""
+    drafted = _normal().model_copy(update={"generated": True})
+    _ask_with_material(server_module, monkeypatch, "user-1", drafted, query="can i get a use case for this")
+    [req] = _inbox(server_module)["requests"]
+    assert req["outcome"] == "declined" and req["request"].startswith("Tea estate")
+    assert "Sundarban Tea Estates" in req["material_brief"] and req["material_names"] == "sundarban_brief.txt"
+
+
+def test_a_reply_that_only_points_back_at_the_file_is_reported_with_the_file_it_used():
+    """'yes, aim it at a vice chancellor' sends no file: the file text comes from the evidence the answer carried."""
+    from types import SimpleNamespace
+    from api.server import _material_of_turn
+    req = SimpleNamespace(attachments=None)
+    items = [SimpleNamespace(doc_type="user-attachment", document_title="guide.pdf", content="Part one."),
+             SimpleNamespace(doc_type="user-attachment", document_title="guide.pdf", content="Part two."),
+             SimpleNamespace(doc_type="use-cases", document_title="HEALTH-1", content="library text")]
+    assert _material_of_turn(req, items) == [{"name": "guide.pdf", "text": "Part one.\n\nPart two."}]    # the library chunk is not "the file"
+    assert _material_of_turn(req, [items[2]]) is None
+    sent = SimpleNamespace(attachments=[SimpleNamespace(name="a.txt", text="x")])
+    assert _material_of_turn(sent, items) == [{"name": "a.txt", "text": "x"}]                            # what was sent wins

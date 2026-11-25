@@ -254,3 +254,78 @@ def test_nothing_is_recorded_for_an_empty_request_or_an_unknown_outcome(server_m
     request_store.record_request("u", "e", "n", "something real", "mystery")
     request_store.record_request("u", "e", "n", "a real topic about legal bylaws", "needs_goal")       # a question back, not a request
     assert request_store.list_requests("all")["requests"] == []
+
+
+# ── only a use case someone wants and the library lacks is reported ────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("query", [
+    "What is the weather in Chennai today", "how much does Econz charge for a pilot", "who won the cricket match", "tell me a joke",
+])
+def test_an_out_of_scope_answer_that_is_not_a_use_case_request_is_not_reported(server_module, monkeypatch, query):
+    _ask(server_module, monkeypatch, "user-1", _no_match(query=query), query=query)
+    assert _inbox(server_module)["requests"] == []
+
+
+@pytest.mark.parametrize("query", [
+    "Is there a solution to track pharmacy stock across stores", "AI for monitoring crop disease", "automate invoice matching for a hospital",
+])
+def test_an_out_of_scope_answer_to_a_request_for_a_solution_is_reported(server_module, monkeypatch, query):
+    _ask(server_module, monkeypatch, "user-1", _no_match(query=query), query=query)
+    [req] = _inbox(server_module)["requests"]
+    assert req["request"] == query
+
+
+def test_a_use_case_drafted_from_the_customers_file_because_the_library_has_none_is_reported():
+    from api.server import _request_outcome
+    generated = _normal().model_copy(update={"generated": True})
+    assert _request_outcome(generated, "", has_material=True) == "declined"
+    assert _request_outcome(generated, "", has_material=False) is None          # (without a file the existing rules apply)
+    assert _request_outcome(_normal(), "", has_material=True) is None           # a plain answer about the file is not a gap
+
+
+def test_a_refused_general_question_does_not_reach_the_inbox(server_module, monkeypatch):
+    """Seen live: 'What use cases does Econz have, by industry?' (the welcome card) was refused once and appeared as a request."""
+    query = "What use cases does Econz have, by industry?"
+    _ask(server_module, monkeypatch, "user-1", _declined(query), query=query)
+    assert _inbox(server_module, "all")["requests"] == []
+
+
+# ── the "Cross-domain synthesis" badge no longer exists ────────────────────────────────────────────────────────────────────
+
+def test_a_synthesis_answer_is_never_shown_with_a_synthesis_badge(server_module, monkeypatch):
+    """CROSS_DOMAIN_SYNTHESIS is an internal routing signal: its answers are shown as composed ('Generated use case'), never with a badge of their own."""
+    composed = _normal().model_copy(update={"intent": "CROSS_DOMAIN_SYNTHESIS"})
+    badge = _ask(server_module, monkeypatch, "user-1", composed).json()["status_badge"]
+    assert badge == "Generated use case"
+    reworked = _normal().model_copy(update={"intent": "CROSS_DOMAIN_SYNTHESIS", "generated": False})      # a rework that inherits "not composed"
+    assert _ask(server_module, monkeypatch, "user-1", reworked).json()["status_badge"] == "Evidence-backed"
+
+
+# ── a summary of the customer's file is not a "Generated use case" ────────────────────────────────────────────────────────
+
+def _file_summary_turn():
+    from src.attachments.evidence import attachments_to_items
+    from tests.test_attachments_pipeline import _package
+    items = attachments_to_items([{"name": "guide.pdf", "text": "A digital campus guide for universities and colleges."}])
+    cid = items[0].chunk_id
+    claim = CitedClaim(text="It is a guide for universities and colleges.", level=EvidenceLevel.FACT, chunk_ids=[cid])
+    grounded = GroundedResponse(
+        query="which industry is this", intent="FACTUAL_LOOKUP", sections=[GroundedSection(label="What this is", claims=[claim])],
+        is_grounded=True, out_of_scope=False, chunk_ids_used=[cid],
+        evidence_summary={"FACT": 1, "DERIVED": 0, "UNSUPPORTED": 0, "total": 1}, generation_model="fake", generation_latency_ms=1.0,
+    )
+    conv = _conv(grounded, "which industry is this").model_copy(update={"evidence_package": _package(items), "route": "file"})
+    return grounded, conv
+
+
+def test_a_plain_answer_about_the_customers_file_is_labelled_as_about_the_file(server_module, monkeypatch):
+    """Seen in the design review: any answer that cites the customer's file was badged 'Generated use case: not an existing Econz use case'."""
+    grounded, conv = _file_summary_turn()
+    monkeypatch.setattr(server_module, "process_conversation_turn", lambda **kw: conv)
+    res = _client(server_module, "user-1").post("/api/generate", json={"query": "which industry is this", "session_id": "s-file",
+                                                                         "attachments": [{"name": "guide.pdf", "text": "A digital campus guide."}]})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["status_badge"] == "About your file"
+    assert "not an existing Econz use case" not in body["user_facing"]["formatted_markdown"]
+    assert _inbox(server_module, "all")["requests"] == []                                  # and it is not a gap in the library

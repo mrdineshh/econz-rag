@@ -7,6 +7,9 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { isSubmitKey } from '../lib/keys.js';
 import { ACCEPT, MAX_FILES, isReading, readyAttachments } from '../lib/attachments.js';
+import { moodForComposer } from '../lib/robot.js';
+import { WELCOME } from '../lib/uiText.js';
+import { Robot } from './Robot.jsx';
 
 const MAX_HEIGHT_PX = 168;           // about six lines; beyond that the box scrolls
 
@@ -38,6 +41,7 @@ function StopIcon() {
 export function Composer({
   value, onChange, onSubmit, disabled, generating = false, onStop,
   attachments = [], onAttachFiles, onRemoveAttachment,
+  stage = '', stageLabel = '',
 }) {
   const inputRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -74,8 +78,20 @@ export function Composer({
     }
   };
 
+  // The robot perched on the bar: the real stage while an answer is prepared, otherwise it watches you type, or rests.
+  const mood = moodForComposer({ generating, stage, typing: Boolean(value.trim()), reading: isReading(attachments) });
+
+  // The robot lives INSIDE the chat box, at its left, so it can never sit over the conversation. It is a button (a click opens its speech
+  // bubble above the box), not something to move.
+  const robot = (
+    <span className="composer-robot">
+      <Robot mood={mood} label={stageLabel} size={40} greeting={WELCOME.robotSays} busy={generating} above />
+    </span>
+  );
+
   return (
     <div className="composer-container">
+      <div className="composer-stage">
       <div
         className={`composer-card${dragging ? ' composer-card--drop' : ''}`}
         role="group"
@@ -105,6 +121,8 @@ export function Composer({
             ))}
           </ul>
         )}
+
+        {robot}
 
         {onAttachFiles && (
           <>
@@ -140,7 +158,7 @@ export function Composer({
           className="composer-input"
           placeholder={attachments.length
             ? 'Say what to do with the attached files (or just send)…'
-            : 'Ask Econz anything... (e.g. synthesize pitch, draft email, explore capabilities)'}
+            : 'Ask Econz anything: a use case, a pitch, an email...'}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={handleKeyDown}
@@ -169,6 +187,7 @@ export function Composer({
             <SendIcon />
           </button>
         )}
+      </div>
       </div>
     </div>
   );

@@ -1,14 +1,15 @@
 /**
  * src/components/AdminBugsPanel.jsx
  * The administrator's view of reported bugs: what the user wrote, what they were doing, their
- * screenshots, and a button to mark each one resolved. Opened from the Context panel (administrators only);
+ * screenshots, and a button to mark each one resolved. A page in the main area, opened from the profile (administrators only);
  * the server refuses every request from anyone else.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Icon } from './Icon.jsx';
+import { useCallback, useEffect, useState } from 'react';
+import { PageEmpty, PageToolbar } from './AdminPageParts.jsx';
 import { fetchAdminBugs, fetchBugImageUrl, setBugStatus } from '../lib/api.js';
 import { formatWhen } from '../lib/bugReport.js';
+import { BUG_FILTERS, filterBugs } from '../lib/adminPage.js';
 
 const TABS = [
   { key: 'open', label: 'Open' },
@@ -114,7 +115,8 @@ export function AdminBugsPanel({ open, onClose, onCountsChange, showToast }) {
   const [data, setData] = useState({ reports: [], counts: { open: 0, resolved: 0 } });
   const [state, setState] = useState('loading');     // loading | ready | error
   const [message, setMessage] = useState('');
-  const closeRef = useRef(null);
+  const [search, setSearch] = useState('');
+  const [kind, setKind] = useState('all');
 
   const load = useCallback(async (which) => {
     setState('loading');
@@ -135,54 +137,45 @@ export function AdminBugsPanel({ open, onClose, onCountsChange, showToast }) {
     if (!open) return undefined;
     const onKey = (e) => { if (e.key === 'Escape') onClose?.(); };
     window.addEventListener('keydown', onKey);
-    closeRef.current?.focus();
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
   if (!open) return null;
 
-  return (
-    <>
-      <div className="profile-backdrop" onClick={onClose} aria-hidden="true" />
-      <aside className="profile-panel admin-panel" role="dialog" aria-modal="true" aria-label="Bug reports">
-        <div className="profile-head">
-          <span className="profile-title"><Icon name="bug" /> Bug reports</span>
-          <span className="admin-head-actions">
-            <button type="button" className="icon-btn" onClick={() => load(tab)} aria-label="Refresh"><Icon name="refresh" /></button>
-            <button ref={closeRef} type="button" className="icon-btn" onClick={onClose} aria-label="Close bug reports"><Icon name="close" /></button>
-          </span>
-        </div>
+  const tabs = TABS.map(({ key, label }) => ({ key, label, count: key === 'all' ? data.counts.open + data.counts.resolved : data.counts[key] }));
+  const shown = filterBugs(data.reports, search, kind);
 
-        <div className="admin-tabs" role="tablist">
-          {TABS.map(({ key, label }) => {
-            const count = key === 'all' ? data.counts.open + data.counts.resolved : data.counts[key];
-            return (
-              <button
-                key={key} type="button" role="tab" aria-selected={tab === key}
-                className={`admin-tab${tab === key ? ' is-active' : ''}`} onClick={() => setTab(key)}
-              >
-                {label} <span className="admin-tab-count">{count}</span>
-              </button>
-            );
-          })}
-        </div>
+  return (
+    <section className="admin-page" aria-label="Bug reports">
+      <div className="admin-page-inner">
+        <PageToolbar
+          tabs={tabs} tab={tab} onTab={setTab} onRefresh={() => load(tab)}
+          search={search} onSearch={setSearch} searchLabel="Search by number or description..."
+          filters={BUG_FILTERS} filter={kind} onFilter={setKind} filterLabel="Filter reports"
+        />
 
         {state === 'error' ? (
           <p className="bug-error" role="alert">{message} <button type="button" className="pitch-link-btn" onClick={() => load(tab)}>Retry</button></p>
         ) : state === 'loading' && data.reports.length === 0 ? (
-          <p className="context-empty" role="status">Loading…</p>
+          <p className="context-empty" role="status">Loading...</p>
         ) : data.reports.length === 0 ? (
-          <p className="context-empty"><Icon name="inbox" /> {tab === 'open' ? 'No open bug reports.' : 'Nothing here yet.'}</p>
+          <PageEmpty
+            kind="shield"
+            title={tab === 'open' ? 'No open bug reports' : 'Nothing here yet'}
+            text={tab === 'open'
+              ? 'There are no open issues at the moment. New bug reports will appear here when users submit them.'
+              : 'Reports you have resolved will be listed here.'}
+          />
+        ) : shown.length === 0 ? (
+          <PageEmpty kind="shield" title="No report matches" text="Try a different word, or clear the filter." />
         ) : (
           <ul className="admin-bugs">
-            {data.reports.map((bug) => (
+            {shown.map((bug) => (
               <BugCard key={bug.id} bug={bug} onChanged={() => load(tab)} showToast={showToast} />
             ))}
           </ul>
         )}
-      </aside>
-    </>
+      </div>
+    </section>
   );
 }
-
-export default AdminBugsPanel;

@@ -922,9 +922,130 @@ def get_turn_snapshot(session_id: str, user_id: str, number: int) -> dict[str, A
     }
 
 
+def _old_auto_title(first_query: str) -> str:
+    """What conversations were named before short names existed: the first 28 characters of the first question, then an ellipsis."""
+    return (first_query[:28] + "…") if len(first_query) > 28 else first_query
+
+
+def retitle_auto_titles(user_id: str, limit: int = 200) -> int:
+    """
+    Give the user's older conversations the short name new ones get. Only a conversation whose name is EXACTLY what the old rule made from its
+    first question is renamed, so a name the person typed is never touched. The time of the last message is left alone, so the list order
+    does not change. Returns how many were renamed; never raises (a name is not worth failing the list for).
+    """
+    try:
+        from src.storage.chat_title import short_title
+        conn = get_db_connection()
+        cur = conn.cursor()
+        try:
+            ph = "?" if _is_sqlite() else "%s"
+            cur.execute(f"""
+            SELECT c.session_id, c.title, m.user_query
+            FROM conversations c JOIN messages m ON m.session_id = c.session_id AND m.turn_index = 1
+            WHERE c.user_id = {ph}
+            ORDER BY c.updated_at DESC
+            LIMIT {int(limit)}
+            """, (user_id,))
+            renamed = 0
+            for row in [dict(r) for r in cur.fetchall()]:
+                query = row.get("user_query") or ""
+                new = short_title(query)
+                if row["title"] == _old_auto_title(query) and new and new != row["title"]:
+                    cur.execute(f"UPDATE conversations SET title = {ph} WHERE session_id = {ph} AND user_id = {ph}", (new, row["session_id"], user_id))
+                    renamed += 1
+            if renamed:
+                conn.commit()
+            return renamed
+        finally:
+            conn.close()
+    except Exception as exc:
+        print(f"[chat_store] older conversation names not refreshed ({type(exc).__name__}: {exc})")
+        return 0
+
+
+_TITLE_TRIED: set[str] = set()      # conversations the model was already asked about in this process (a failure is not retried on every list)
+
+
+def upgrade_title(session_id: str, user_id: str, query: str, answer: str = "") -> bool:
+    """
+    Replace a conversation's trimmed-question name with a model-written topic title. Only a conversation still carrying the rule's name
+    (what short_title makes from its first question) is changed, so a name the person typed is never overwritten. Never raises.
+    """
+    try:
+        from src.storage.chat_title import ai_title, short_title
+        _TITLE_TRIED.add(session_id)
+        new = ai_title(query, answer)
+        if not new:
+            return False
+        rule = short_title(query)
+        conn = get_db_connection()
+        cur = conn.cursor()
+        try:
+            ph = "?" if _is_sqlite() else "%s"
+            cur.execute(
+                f"UPDATE conversations SET title = {ph} WHERE session_id = {ph} AND user_id = {ph} AND title = {ph}",
+                (new, session_id, user_id, rule),
+            )
+            changed = (cur.rowcount or 0) > 0
+            conn.commit()
+            return changed
+        finally:
+            conn.close()
+    except Exception as exc:
+        print(f"[chat_store] title not upgraded ({type(exc).__name__}: {exc})")
+        return False
+
+
+def upgrade_titles_in_background(user_id: str, limit: int = 6) -> None:
+    """Name the user's most recent conversations that still carry the rule's name, one background thread, never blocking the list."""
+    import os
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return
+
+    def _work() -> None:
+        try:
+            from src.storage.chat_title import short_title
+            conn = get_db_connection()
+            cur = conn.cursor()
+            try:
+                ph = "?" if _is_sqlite() else "%s"
+                cur.execute(f"""
+                SELECT c.session_id, c.title, m.user_query, m.response_json
+                FROM conversations c JOIN messages m ON m.session_id = c.session_id AND m.turn_index = 1
+                WHERE c.user_id = {ph}
+                ORDER BY c.updated_at DESC
+                LIMIT 40
+                """, (user_id,))
+                rows = [dict(r) for r in cur.fetchall()]
+            finally:
+                conn.close()
+            done = 0
+            for row in rows:
+                if done >= limit:
+                    break
+                sid, query = row["session_id"], row.get("user_query") or ""
+                if sid in _TITLE_TRIED or not query or row["title"] != short_title(query):
+                    continue
+                answer = ""
+                try:
+                    data = row.get("response_json")
+                    data = json.loads(data) if isinstance(data, str) else (data or {})
+                    answer = str((data.get("user_facing") or {}).get("formatted_markdown") or "")
+                except Exception:
+                    pass
+                upgrade_title(sid, user_id, query, answer)
+                done += 1
+        except Exception as exc:
+            print(f"[chat_store] titles not refreshed ({type(exc).__name__}: {exc})")
+
+    threading.Thread(target=_work, name="chat-titles", daemon=True).start()
+
+
 def list_conversations(user_id: str) -> list[dict[str, Any]]:
     """List conversations belonging to user_id, ordered by updated_at DESC."""
     init_chat_tables()
+    retitle_auto_titles(user_id)
+    upgrade_titles_in_background(user_id)
     conn = get_db_connection()
     cur = conn.cursor()
     try:
@@ -1111,7 +1232,12 @@ def _insert_message_turn(
         current_title = row["title"] if row else ""
 
         if turn_index == 1 and (not current_title or current_title in ("New Pitch Brief", "Fintech Fraud Pitch")):
-            clean_title = (user_query[:28] + "…") if len(user_query) > 28 else user_query
+            try:
+                from src.storage.chat_title import short_title
+                clean_title = short_title(user_query)
+            except Exception as exc:                     # a name is never worth losing the saved answer for
+                print(f"[chat_store] short name not made ({type(exc).__name__}: {exc})")
+                clean_title = _old_auto_title(user_query)
             cur.execute(
                 f"UPDATE conversations SET title = {ph}, updated_at = {now_fn} WHERE session_id = {ph}",
                 (clean_title, session_id)
@@ -1123,12 +1249,26 @@ def _insert_message_turn(
             )
 
         conn.commit()
+        if turn_index == 1:
+            _schedule_title_upgrade(session_id, user_id, user_query, response)
         return message_id
     except Exception:
         conn.rollback()
         raise
     finally:
         conn.close()
+
+
+def _schedule_title_upgrade(session_id: str, user_id: str, query: str, response: dict) -> None:
+    """After the first answer is saved, name the conversation with the model in the background (the rule's name is already in place)."""
+    import os
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return
+    try:
+        answer = str(((response or {}).get("user_facing") or {}).get("formatted_markdown") or "")
+    except Exception:
+        answer = ""
+    threading.Thread(target=upgrade_title, args=(session_id, user_id, query, answer), name="chat-title", daemon=True).start()
 
 
 def save_message_turn(*args, **kwargs) -> int:

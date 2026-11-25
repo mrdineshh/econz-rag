@@ -135,3 +135,92 @@ def test_the_support_is_measured_in_the_real_generation_path():
     from src.generation import grounded_generation_pipeline as gp
     source = inspect.getsource(gp.generate_grounded_response)
     assert source.index("answer_support(") < source.index("plain_language_pass(") and "library_support=_library_support" in source
+
+
+# ── one more try before a refusal ─────────────────────────────────────────────
+
+def _turn_with_answers(monkeypatch, answers, message="show me cloud migration use cases"):
+    """One turn where the writer gives these answers in turn. Returns (response, how many times the answer was written)."""
+    from unittest.mock import patch
+    from src.conversation import query_understanding_agent as qua
+    from src.conversation.conversation_store import InMemoryConversationStore
+    from tests.test_capability_ideas import _item, _package
+    library = _package([_item("CLD-1", "CLD-002", "Cloud migration")])
+    given = list(answers)
+    calls = []
+
+    def understand(q, history=None, prior=""):
+        return qua.QueryUnderstandingResult(
+            category=qua.QueryCategory.RAG_QUERY, standalone_query=q, deliverable_type="", deliverable_types=[],
+            chat_response="", active_industries=[], resolved_reference="", confidence=0.5, source="test", rationale="")
+
+    def generate(query, evidence_package, **kw):
+        calls.append(1)
+        return given.pop(0)
+
+    with (
+        patch("src.conversation.conversational_pipeline.understand_query", understand),
+        patch("src.conversation.conversational_pipeline.retrieve_evidence", return_value=library),
+        patch("src.conversation.conversational_pipeline.retrieve_evidence_multi_query", return_value=library),
+        patch("src.conversation.conversational_pipeline.generate_grounded_response", side_effect=generate),
+        patch("src.conversation.conversational_pipeline.check_scope", return_value=ScopeVerdict("COVERED", relevant_doc_ids=["CLD-002"])),
+    ):
+        from src.conversation.conversational_pipeline import process_conversation_turn
+        resp = process_conversation_turn(message, "conv-retry", store=InMemoryConversationStore())
+    return resp, len(calls)
+
+
+def _weak():
+    return _library_answer(["CLD-1"], levels=("DERIVED",) * 4).model_copy(update={"library_support": 0.12})
+
+
+def _strong():
+    return _library_answer(["CLD-1"], levels=("FACT", "FACT")).model_copy(update={"library_support": 0.72})
+
+
+def test_a_bad_first_sample_is_written_again_and_the_good_one_is_shown(monkeypatch):
+    """Seen live: the welcome-card question was refused once as 'composed' while the same question passed every time locally."""
+    resp, written = _turn_with_answers(monkeypatch, [_weak(), _strong()])
+    assert written == 2 and not resp.grounded_response.out_of_scope
+
+
+def test_an_answer_that_is_composed_both_times_is_still_refused(monkeypatch):
+    resp, written = _turn_with_answers(monkeypatch, [_weak(), _weak()])
+    assert written == 2 and resp.grounded_response.out_of_scope                       # invented use cases still stop
+
+
+def test_a_good_answer_is_written_once(monkeypatch):
+    resp, written = _turn_with_answers(monkeypatch, [_strong()])
+    assert written == 1 and not resp.grounded_response.out_of_scope
+
+
+def test_a_request_that_is_composed_by_its_kind_is_not_retried(monkeypatch):
+    weak_synthesis = _weak().model_copy(update={"intent": "CROSS_DOMAIN_SYNTHESIS"})
+    resp, written = _turn_with_answers(monkeypatch, [weak_synthesis])
+    assert written == 1 and resp.grounded_response.out_of_scope                       # a second sample would be composed again
+
+
+def test_a_failed_second_try_keeps_the_refusal_and_never_breaks_the_turn(monkeypatch):
+    from unittest.mock import patch
+    calls = []
+
+    def boom(*a, **k):
+        calls.append(1)
+        if len(calls) == 1:
+            return _weak()
+        raise RuntimeError("model down")
+    from src.conversation import query_understanding_agent as qua
+    from src.conversation.conversation_store import InMemoryConversationStore
+    from tests.test_capability_ideas import _item, _package
+    with (
+        patch("src.conversation.conversational_pipeline.understand_query", lambda q, history=None, prior="": qua.QueryUnderstandingResult(
+            category=qua.QueryCategory.RAG_QUERY, standalone_query=q, deliverable_type="", deliverable_types=[], chat_response="",
+            active_industries=[], resolved_reference="", confidence=0.5, source="test", rationale="")),
+        patch("src.conversation.conversational_pipeline.retrieve_evidence", return_value=_package([_item("CLD-1", "CLD-002", "Cloud migration")])),
+        patch("src.conversation.conversational_pipeline.retrieve_evidence_multi_query", return_value=_package([_item("CLD-1", "CLD-002", "Cloud migration")])),
+        patch("src.conversation.conversational_pipeline.generate_grounded_response", side_effect=boom),
+        patch("src.conversation.conversational_pipeline.check_scope", return_value=ScopeVerdict("COVERED", relevant_doc_ids=["CLD-002"])),
+    ):
+        from src.conversation.conversational_pipeline import process_conversation_turn
+        resp = process_conversation_turn("show me cloud migration use cases", "c", store=InMemoryConversationStore())
+    assert len(calls) == 2 and resp.grounded_response.out_of_scope

@@ -50,6 +50,15 @@ class Storage:
         """Write an object. With `only_if_absent` the bucket itself refuses to overwrite (no race between two admins)."""
         self._bucket.blob(name).upload_from_string(data, content_type=content_type, if_generation_match=0 if only_if_absent else None)
 
+    def count_objects(self, prefix: str, suffix: str = "") -> int:
+        """How many objects under `prefix` (all folders below it) have a name ending in `suffix`."""
+        return sum(1 for b in self._client.list_blobs(self.bucket_name, prefix=prefix) if b.name.endswith(suffix))
+
+    def list_names(self, prefix: str, limit: int = 50) -> List[str]:
+        """The object names (full paths) directly under `prefix`, at most `limit`."""
+        it = self._client.list_blobs(self.bucket_name, prefix=prefix, delimiter="/", max_results=limit)
+        return [b.name for b in it if b.name != prefix]
+
     def list_prefixes(self, prefix: str) -> List[str]:
         """The folder names directly under `prefix` (for example the industries under sources/)."""
         it = self._client.list_blobs(self.bucket_name, prefix=prefix, delimiter="/")

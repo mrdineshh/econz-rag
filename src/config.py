@@ -157,7 +157,7 @@ class _Config:
     @property
     def ADMIN_EMAILS(self) -> frozenset:
         """Verified sign-in emails that are administrators (comma separated, case-insensitive). Everyone else is a user."""
-        raw = _str("ADMIN_EMAILS", "vaishnavi.n@econz.net,jithin@demo.econz.net")
+        raw = _str("ADMIN_EMAILS", "vaishnavi.n@econz.net,dinesh.h@econz.net")
         return frozenset(e.strip().lower() for e in raw.split(",") if e.strip())
 
     @property
@@ -268,6 +268,20 @@ class _Config:
             "I can't build that from the Econz library: nothing in it covers this topic, and a deck or document made "
             "from unrelated material would be invented. Ask me for ideas from capabilities Econz already has, and I can "
             "turn those into a proposal deck. To have a full use case added, contact the administrator.",
+        )
+
+    @property
+    def FILE_SUMMARY_LABEL(self) -> str:
+        """Badge on an answer that only says what the customer's own file is about (it is not a use case, so it is never 'generated')."""
+        return _str("FILE_SUMMARY_LABEL", "About your file")
+
+    @property
+    def ATTACHMENT_NEXT_STEP_QUESTION(self) -> str:
+        """Asked after a question about a freshly attached file is answered: the offer to look for what Econz could pitch for it."""
+        return _str(
+            "ATTACHMENT_NEXT_STEP_QUESTION",
+            "Would you like me to find the Econz use cases and capabilities that could fit this, and shape a pitch around them? "
+            "Tell me who it is for, or what they want to achieve, and I will aim it there.",
         )
 
     @property

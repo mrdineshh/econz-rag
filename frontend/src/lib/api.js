@@ -107,6 +107,12 @@ export async function fetchNotices() {
   return jsonOrThrow(res, `Could not load what's new (${res.status}).`);
 }
 
+/** What became of the use cases this person asked for (their own only): waiting, or handled with the team's note. */
+export async function fetchMyRequests() {
+  const res = await fetch(`${API_BASE}/api/requests/mine`, { headers: { ...(await authHeader()) } });
+  return jsonOrThrow(res, `Could not load your requests (${res.status}).`);
+}
+
 /** The person has seen what was added so far. */
 export async function markNoticesSeen() {
   const res = await fetch(`${API_BASE}/api/notices/seen`, { method: 'POST', headers: { ...(await authHeader()) } });

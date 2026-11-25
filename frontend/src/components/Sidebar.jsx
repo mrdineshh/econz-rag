@@ -1,4 +1,4 @@
-﻿/**
+/**
  * src/components/Sidebar.jsx
  * Left-hand navigation: brand, new conversation, search and conversation history.
  * Account and Google Drive live in the profile panel (top right).
@@ -6,6 +6,7 @@
 
 import { useMemo, useState } from 'react';
 import { Icon } from './Icon.jsx';
+import { filterSessions, groupSessions, SEARCH_MIN_SESSIONS } from '../lib/historyGroups.js';
 
 function ChatIcon() {
   return (
@@ -90,23 +91,25 @@ export function Sidebar({
   onRenameSession,
 }) {
   const [editingSessionId, setEditingSessionId] = useState(null);
+  // (conversations are grouped by when they were last used: see lib/historyGroups.js)
   const [editTitleInput, setEditTitleInput] = useState('');
-  const [query, setQuery] = useState('');
+  const [search, setSearch] = useState('');
 
   // Conversations that never got an answer are clutter: show only the open one (and only once).
   const visibleSessions = useMemo(() => {
-    const q = query.trim().toLowerCase();
     let blankShown = false;
     return (sessions || []).filter((s) => {
       const hasContent = (s.turns?.length || 0) > 0 || (s.turnCount || 0) > 0;
       if (!hasContent) {
         if (s.id !== activeSessionId || blankShown) return false;
         blankShown = true;
-        return !q;
       }
-      return !q || (s.title || '').toLowerCase().includes(q);
+      return true;
     });
-  }, [sessions, activeSessionId, query]);
+  }, [sessions, activeSessionId]);
+
+  const canSearch = visibleSessions.length >= SEARCH_MIN_SESSIONS;
+  const shown = canSearch ? filterSessions(visibleSessions, search) : visibleSessions;
 
   const handleStartRename = (e, session) => {
     if (e) e.stopPropagation();
@@ -139,38 +142,39 @@ export function Sidebar({
         <span>New Conversation</span>
       </button>
 
-      <div className="history-section-title">Conversations</div>
-
-      {(sessions || []).length > 6 && (
-        <input
-          type="search"
-          className="history-search"
-          placeholder="Search conversations"
-          aria-label="Search conversations"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
+      {canSearch && (
+        <label className="history-search">
+          <Icon name="search" />
+          <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search conversations" aria-label="Search conversations" />
+        </label>
       )}
 
       <div className="history-list" role="list">
         {visibleSessions.length === 0 ? (
-          <div className="history-empty">{query ? 'No matches' : 'No conversations yet'}</div>
+          <div className="history-empty">No conversations yet</div>
+        ) : shown.length === 0 ? (
+          <div className="history-empty">No conversation matches "{search.trim()}"</div>
         ) : (
-          visibleSessions.map((s) => (
-            <HistoryItem
-              key={s.id}
-              session={s}
-              isActive={s.id === activeSessionId}
-              isEditing={editingSessionId === s.id}
-              editTitleInput={editTitleInput}
-              onSelect={() => onSelectSession(s.id)}
-              onDoubleClick={(e) => handleStartRename(e, s)}
-              onStartRename={handleStartRename}
-              onDelete={onDeleteSession}
-              onEditChange={setEditTitleInput}
-              onSaveRename={handleSaveRename}
-              onCancelRename={handleCancelRename}
-            />
+          groupSessions(shown).map((group) => (
+            <div key={group.label} className="history-group" role="group" aria-label={group.label}>
+              <div className="history-section-title">{group.label}</div>
+              {group.items.map((s) => (
+                <HistoryItem
+                  key={s.id}
+                  session={s}
+                  isActive={s.id === activeSessionId}
+                  isEditing={editingSessionId === s.id}
+                  editTitleInput={editTitleInput}
+                  onSelect={() => onSelectSession(s.id)}
+                  onDoubleClick={(e) => handleStartRename(e, s)}
+                  onStartRename={handleStartRename}
+                  onDelete={onDeleteSession}
+                  onEditChange={setEditTitleInput}
+                  onSaveRename={handleSaveRename}
+                  onCancelRename={handleCancelRename}
+                />
+              ))}
+            </div>
           ))
         )}
       </div>

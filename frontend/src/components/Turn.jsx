@@ -153,7 +153,7 @@ function TurnResponse({
   // A requested deliverable that failed validation is never shown as a deliverable — say so.
   const deliverableFailed = !loading && !interrupted && validation?.status === 'FAIL';
 
-  const showCardTop = !loading && !interrupted && Boolean(statusBadge);
+  const showCardTop = !loading && !interrupted;          // who is speaking (and the badge, when there is one)
 
   return (
     <div className="turn-response-container">
@@ -296,13 +296,16 @@ function TurnResponse({
         <div className="response-card">
           {showCardTop && (
             <div className="response-card-top">
+              <div className="assistant-head">
+                <span className="assistant-avatar" aria-hidden="true"><Icon name="sparkle" /></span>
+                <span className="assistant-name">Econz Intelligence</span>
+              </div>
               {statusBadge && (
                 <div className="status-pill-badge">
                   <span className="badge-dot" />
                   <span>{statusBadge}</span>
                 </div>
               )}
-
             </div>
           )}
 

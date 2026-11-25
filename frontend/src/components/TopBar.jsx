@@ -26,6 +26,8 @@ export function TopBar({
   contextOpen = false,
   onToggleContext,
   alertCount = 0,
+  profileAlertCount = 0,
+  page = null,
 }) {
   const [editing, setEditing] = useState(false);
   const [titleInput, setTitleInput] = useState('');
@@ -58,7 +60,15 @@ export function TopBar({
           <MenuIcon />
         </button>
 
-        {editing ? (
+        {page ? (
+          <div className="top-bar-page">
+            <span className="top-bar-page-icon" aria-hidden="true"><Icon name={page.icon} size={20} /></span>
+            <span className="top-bar-page-text">
+              <h1 className="top-bar-page-title">{page.title}</h1>
+              <span className="top-bar-page-sub">{page.subtitle}</span>
+            </span>
+          </div>
+        ) : editing ? (
           <div className="top-bar-edit-wrap" onClick={(e) => e.stopPropagation()}>
             <input
               type="text"
@@ -91,25 +101,12 @@ export function TopBar({
       </div>
 
       <div className="top-bar-right">
-        {onToggleContext && (
-          <button
-            type="button"
-            className="btn-top-icon context-toggle"
-            onClick={onToggleContext}
-            aria-label={alertCount > 0 ? `Show context and sources (${alertCount} waiting for you)` : 'Show context and sources'}
-            aria-expanded={contextOpen}
-            title={alertCount > 0 ? `Context: ${alertCount} waiting for you` : 'Context'}
-          >
-            <Icon name="panel" />
-            {alertCount > 0 && <span className="alert-dot" aria-hidden="true" />}
-          </button>
-        )}
         {onOpenProfile && (
           <button
             type="button"
             className="profile-btn"
             onClick={onOpenProfile}
-            aria-label="Open profile"
+            aria-label={profileAlertCount > 0 ? `Open profile (${profileAlertCount} waiting for you)` : 'Open profile'}
             aria-haspopup="dialog"
             aria-expanded={profileOpen}
             id="profile-btn"
@@ -117,6 +114,7 @@ export function TopBar({
             <Avatar user={user} />
             <span className="profile-btn-name">{user?.displayName || user?.email || 'Profile'}</span>
             {driveConnected && <span className="drive-dot" title="Google Drive connected" aria-hidden="true" />}
+            {profileAlertCount > 0 && <span className="alert-dot" aria-hidden="true" />}
           </button>
         )}
       </div>

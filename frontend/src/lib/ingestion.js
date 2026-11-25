@@ -40,6 +40,69 @@ export function fidelityHeadline(fidelity = {}) {
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+/**
+ * The line that says why a run failed. The note "no earlier ingested state" is background, never the reason: runs stored before the server
+ * put the real reason first still carry it as their first line, so it is skipped here too.
+ */
+export function failureLine(run) {
+  const lines = String(run?.error || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  const reason = lines.find((l) => !/^There is no earlier ingested state/i.test(l));
+  return reason || lines[0] || run?.result || 'it failed';
+}
+
+/** The small pill on the Knowledge ingestion row: what needs the administrator's attention, or null when nothing does. */
+export function ingestionBadge(summary) {
+  if (summary?.running) return { text: 'Running', label: 'An ingestion is running' };
+  if (summary?.candidate_ready) return { text: 'Ready to go live', label: 'Ready to make live' };
+  if (summary?.unseen > 0) return { text: `${summary.unseen} finished`, label: `${summary.unseen} finished` };
+  return null;
+}
+
+/** "1,525 points" style count, or '' when unknown. */
+const points = (n) => (Number.isFinite(n) ? `${n.toLocaleString('en-US')} points` : '');
+
+/** The index users are searching now, in a few words. */
+export function liveLabel(live) {
+  if (live?.source === 'candidate') return `Ingested run ${live.run_id}${points(live.points) ? ` (${points(live.points)})` : ''}`;
+  return `Built-in index${points(live?.points) ? ` (${points(live.points)})` : ''}`;
+}
+
+/**
+ * The one-line state of the whole pipeline for the top of the panel: { tone: 'idle' | 'busy' | 'ready' | 'bad', label, detail }.
+ * Order of importance: something running, something waiting to go live, the last run failed, otherwise nothing to do.
+ */
+export function pipelineStatus(status, now = Date.now()) {
+  if (status?.running) {
+    const since = elapsed(status.running.started_at, now);
+    return { tone: 'busy', label: 'Ingesting', detail: since ? `Running for ${since}. You can close this panel.` : 'Running. You can close this panel.' };
+  }
+  if (status?.candidate) return { tone: 'ready', label: 'Ready to make live', detail: describeRun(status.candidate) };
+  const latest = (status?.runs || [])[0];
+  if (latest?.status === 'failed') return { tone: 'bad', label: 'Last ingestion stopped', detail: failureLine(latest) };
+  return { tone: 'idle', label: 'Nothing waiting', detail: 'Add a file, then ingest it.' };
+}
+
+/** The bucket path of what was just stored, and a short line on what the server did to it. */
+export function storedSummary(result = {}) {
+  const added = Array.isArray(result.header_added) ? result.header_added.length : 0;
+  const bits = [];
+  if (result.replaced) bits.push('replaced the earlier copy');
+  if (added) bits.push(`header added (${added} field${added === 1 ? '' : 's'})`);
+  if (result.original_stored) bits.push('original PDF kept');
+  return { path: result.object_name || '', industry: result.metadata?.industry || '', note: bits.join(', ') };
+}
+
+/** The chips shown for a header the server suggested: only the fields that have a value. */
+export function headerChips(form = {}, industry = '') {
+  const chips = [];
+  if (industry) chips.push(['Industry', industry]);
+  if (form.doc_type) chips.push(['Type', form.doc_type]);
+  if (form.title) chips.push(['Title', form.title]);
+  if (form.primary_audience) chips.push(['Audience', form.primary_audience]);
+  if (String(form.tags || '').trim()) chips.push(['Tags', String(form.tags).trim()]);
+  return chips;
+}
+
 /** What a finished run did, in one sentence for the toast and the run list. */
 export function describeRun(run) {
   if (!run) return '';
@@ -47,7 +110,7 @@ export function describeRun(run) {
   const chunks = run.summary?.chunks || {};
   const newFiles = Array.isArray(files.new) ? files.new.length : files.new || 0;
   const changedFiles = Array.isArray(files.changed) ? files.changed.length : files.changed || 0;
-  if (run.status === 'failed') return `Ingestion stopped: ${run.error ? run.error.split('\n')[0] : run.result || 'it failed'}`;
+  if (run.status === 'failed') return `Ingestion stopped: ${failureLine(run)}`;
   if (run.result === 'NO CHANGES' || run.result === 'NOTHING TO APPLY') return 'Ingestion finished: there was nothing new to ingest.';
   if (run.mode === 'check') {
     return `Preview finished: ${plural(newFiles, 'new file')}, ${plural(changedFiles, 'changed file')}, ${plural(chunks.new || 0, 'new chunk')}.`;

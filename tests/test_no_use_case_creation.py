@@ -149,3 +149,28 @@ def test_an_ordinary_question_about_the_material_is_still_answered_from_it():
     resp, answers, searches = _attached_turn(ScopeVerdict("NONE"), None, query="Can you explain what this is about and who it is for?")
     assert answers["called"] and answers["evidence"] == ["ATT-1-1"] and searches == []       # unchanged: no creation was asked for
     assert not resp.grounded_response.out_of_scope
+
+
+# ── any way of asking for "a use case" with a file attached means "what does the library have", never "write one from the file" ──
+
+@pytest.mark.parametrize("query", [
+    "can i get a use case for this", "can i get a use case for the digital campus guide", "is there a use case for this",
+    "do you have a use case for this", "any use cases for this?", "what use cases fit this", "find use cases for this customer",
+    "use case for this please", "which of your use cases apply here",
+])
+def test_every_way_of_asking_for_a_use_case_from_material_is_looked_up_never_written(query):
+    """Seen live: 'can i get a use case for this' (the verb 'get' was unknown) wrote seven 'Econz solutions' from the customer's own chapters."""
+    from src.generation.scope_gate import asks_for_use_case_from_material
+    assert asks_for_use_case_from_material(query)
+    resp, answers, searches = _attached_turn(ScopeVerdict("NONE"), (None, CapabilityMatch(reasoning="nothing transfers")), query=query)
+    assert resp.grounded_response.out_of_scope and not answers["called"]                 # nothing is written from the file alone
+    assert len(searches) == 1                                                            # the library's capabilities were looked at first
+
+
+@pytest.mark.parametrize("query", [
+    "summarise this and list the use cases it describes", "what use cases does this document mention", "list the use cases in this file",
+    "what are the use cases described in the attached brief", "extract the use cases from this pdf", "which industry is this",
+])
+def test_a_question_about_what_the_file_says_is_not_a_request_for_the_librarys_use_cases(query):
+    from src.generation.scope_gate import asks_for_use_case_from_material
+    assert not asks_for_use_case_from_material(query)

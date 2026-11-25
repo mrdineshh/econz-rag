@@ -67,17 +67,63 @@ def resolve_folder(industry: str, known: List[str]) -> str:
     return re.sub(r"[^a-z0-9]+", "-", (industry or "").strip().lower()).strip("-")
 
 
-def industry_label(folder: str, labels: Optional[Dict[str, str]] = None) -> str:
-    """The industry value written in headers ('AI & GenAI', 'BFSI'): the one existing files of that folder use, else Title Case."""
+def display_label(typed: str) -> str:
+    """
+    How the admin's own spelling of a NEW industry is written in headers. What they typed is kept ('Human Resource Management (HRM)'); text
+    typed all in lower case is Title Cased, and a short word inside brackets is an acronym ('(hrm)' -> '(HRM)').
+    """
+    text = " ".join((typed or "").split())[:60]
+    if text and text == text.lower():
+        text = text.title()
+    return re.sub(r"\(([A-Za-z]{2,5})\)", lambda m: f"({m.group(1).upper()})", text)
+
+
+def industry_label(folder: str, labels: Optional[Dict[str, str]] = None, typed: str = "") -> str:
+    """The industry value written in headers ('AI & GenAI', 'BFSI'): the one existing files of that folder use; for a NEW industry what the
+    admin typed; otherwise the folder name in Title Case."""
     if labels:
         for known, label in labels.items():
             if _key(known) == _key(folder) and label:
                 return label
+    if typed and display_label(typed) and _key(typed) == _key(folder):
+        return display_label(typed)
     return re.sub(r"[-_]+", " ", folder).strip().title()
+
+
+def label_from_folder_files(storage: Any, folder: str) -> str:
+    """The industry value the Markdown files already in this folder use ('' when there are none or none can be read). Used when no ingested
+    inventory knows the folder yet, so a second file for an industry is tagged exactly like the first."""
+    try:
+        for name in storage.list_names(f"{SOURCES_PREFIX}/{folder}/"):
+            if not name.lower().endswith(".md"):
+                continue
+            raw = storage.read(name)
+            if not raw:
+                continue
+            meta, _errors, _body = split_header(raw.decode("utf-8-sig", errors="replace"))
+            value = str((meta or {}).get("industry") or "").strip()
+            if value:
+                return value
+    except Exception:
+        pass
+    return ""
 
 
 def list_industries(storage: Any) -> List[str]:
     return storage.list_prefixes(f"{SOURCES_PREFIX}/")
+
+
+def folder_and_label(storage: Any, industry: str):
+    """(bucket folder, industry value for headers) for what the admin picked or typed. The one place that decides the tag, so a Markdown file
+    and a converted PDF are tagged the same way."""
+    known = list_industries(storage)
+    labels = baseline_labels(storage)
+    folder = resolve_folder(industry, known)
+    if folder in known and not any(_key(k) == _key(folder) and v for k, v in labels.items()):
+        found = label_from_folder_files(storage, folder)          # no ingested inventory knows this folder yet: copy what its files say
+        if found:
+            labels = {**labels, folder: found}
+    return folder, industry_label(folder, labels, typed=industry)
 
 
 def baseline_labels(storage: Any) -> Dict[str, str]:
@@ -117,8 +163,32 @@ def suggest_header(filename: str, body: str, industry_label_text: str, existing:
     probe = f"{filename} {heading.group(1) if heading else ''}"
     doc_type = next((kind for pattern, kind in _DOC_TYPE_HINTS if pattern.search(probe)), "")
     suggestion = {"industry": industry_label_text, "doc_type": doc_type, "title": title,
-                  "primary_audience": DEFAULT_AUDIENCE.get(doc_type, "Sales"), "tags": [], "last_updated": date.today().isoformat()}
+                  "primary_audience": DEFAULT_AUDIENCE.get(doc_type, "Sales"), "tags": suggest_tags(body, industry_label_text, doc_type),
+                  "last_updated": date.today().isoformat()}
     return {k: v for k, v in suggestion.items() if existing.get(k) in (None, "", [])}
+
+
+_TAG_STOP = frozenset("""the and for with from that this these those your our their into onto over under about use case cases overview summary
+introduction conclusion section part how what why when where which who econz solution solutions""".split())
+
+
+def suggest_tags(body: str, industry_label_text: str = "", doc_type: str = "", limit: int = 6) -> List[str]:
+    """Tags the admin can accept: the industry, the document type, and the words that recur in the section headings. Never invented from nothing:
+    each one is a word in the file or the choice the admin made."""
+    tags: List[str] = []
+    for candidate in (industry_label_text, doc_type):
+        tag = re.sub(r"[^a-z0-9]+", "-", (candidate or "").lower()).strip("-")
+        if tag and tag not in tags:
+            tags.append(tag)
+    counts: Dict[str, int] = {}
+    for heading in re.findall(r"^\s*#{1,3}\s+(.+?)\s*$", body or "", re.M):
+        for word in re.findall(r"[A-Za-z][A-Za-z-]{3,}", heading.lower()):
+            if word not in _TAG_STOP:
+                counts[word] = counts.get(word, 0) + 1
+    for word, _n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])):
+        if word not in tags:
+            tags.append(word)
+    return tags[:limit]
 
 
 def _clean_header_input(raw: Dict[str, Any]) -> Dict[str, Any]:
@@ -178,7 +248,7 @@ def validate(filename: str, data: bytes, industry: str, known_industries: Option
 
     from src.ingestion.source_inventory import _validate_frontmatter
     object_name = f"{SOURCES_PREFIX}/{folder}/{name}"
-    label = industry_label(folder, labels)
+    label = industry_label(folder, labels, typed=industry)
     raw_meta, parse_errors, body = split_header(text)
     had_block = raw_meta is not None                      # None: the file does not start with a header block at all
     metadata = dict(raw_meta or {})
@@ -228,7 +298,9 @@ def validate(filename: str, data: bytes, industry: str, known_industries: Option
 def upload(storage: Any, filename: str, data: bytes, industry: str, replace: bool = False,
            header: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Validate, then store. A name that already exists is refused unless `replace` (then the file counts as changed in the next run)."""
-    checked = validate(filename, data, industry, known_industries=list_industries(storage), header=header, labels=baseline_labels(storage))
+    known = list_industries(storage)
+    folder, label = folder_and_label(storage, industry)
+    checked = validate(filename, data, industry, known_industries=known, header=header, labels={folder: label})
     object_name = checked["object_name"]
     existed = storage.exists(object_name)
     if existed and not replace:

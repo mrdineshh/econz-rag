@@ -200,3 +200,24 @@ def test_rolling_back_makes_the_run_waiting_again(server_module, bucket, monkeyp
         raise live_index.PromotionError("Nothing to roll back")
     monkeypatch.setattr(live_index, "rollback", nothing)
     assert admin(server_module).post("/api/admin/ingestion/rollback").status_code == 400
+
+
+def test_the_status_counts_the_markdown_documents_in_the_bucket(server_module, bucket):
+    bucket.objects["sources/bfsi/notes.txt"] = b"not markdown"                    # only .md files are ingested
+    bucket.objects["originals/bfsi/a.pdf"] = b"%PDF-"                             # and only under sources/
+    body = admin(server_module).get("/api/admin/ingestion").json()
+    assert body["documents"] == 2                                                 # a.md and b.md
+
+
+def test_the_status_says_when_the_live_index_was_published_and_by_whom(server_module, bucket, monkeypatch):
+    monkeypatch.setattr(live_index, "live_status", lambda state=None: {"source": "candidate", "run_id": "r1", "points": 1535, "path": "x"})
+    StateStore(bucket).write_pointer({"run_id": "r1", "source": "candidate", "promoted_at": "2026-11-24T10:00:00+00:00",
+                                      "promoted_by": "vaishnavi.n@econz.net", "points": 1535})
+    live = admin(server_module).get("/api/admin/ingestion").json()["live"]
+    assert live["promoted_at"].startswith("2026-11-24") and live["promoted_by"] == "vaishnavi.n@econz.net"
+
+
+def test_the_status_still_loads_when_the_bucket_cannot_be_counted(server_module, bucket, monkeypatch):
+    monkeypatch.setattr(bucket, "count_objects", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("bucket down")), raising=False)
+    body = admin(server_module).get("/api/admin/ingestion").json()
+    assert body["documents"] is None and [i["folder"] for i in body["industries"]] == ["bfsi", "digital-native"]

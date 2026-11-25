@@ -138,7 +138,7 @@ class ConversationResponse(BaseModel):
     evidence_package: Optional[Any] = Field(default=None, description="Authoritative Phase 5 EvidencePackage.")
     total_latency_ms: float = Field(default=0.0, description="End-to-end conversational pipeline latency in ms.")
     error: str = Field(default="", description="Error description if pipeline encountered an unrecoverable failure.")
-    route: str = Field(default="", description="Set when a turn took a dedicated route: rework | detail | analysis.")
+    route: str = Field(default="", description="Set when a turn took a dedicated route: rework | detail | analysis | file (an answer that says what the customer's own file is about).")
     trace: Optional[Dict[str, Any]] = Field(
         default=None,
         description="Per-turn timing: time in each pipeline stage and every model call (never prompt or answer text). Not sent to users.",

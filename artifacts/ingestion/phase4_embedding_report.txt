@@ -1,7 +1,7 @@
 ========================================================================
   ECONZ RAG PIPELINE — PHASE 4: EMBEDDINGS & QDRANT INDEX REPORT
 ========================================================================
-Generated At            : 2026-11-18T06:44:16.730563+00:00
+Generated At            : 2026-11-24T04:59:41.649334+00:00
 Execution Status        : SUCCESS
 Validation Passed       : True
 Dry Run Mode            : False
@@ -12,10 +12,10 @@ Embedding Dimension     : 768
 RECONCILIATION SUMMARY:
 ------------------------------------------------------------------------
   PostgreSQL Chunks Total: 321
-  Qdrant Points Initial  : 1514
-  Points Inserted        : 21
+  Qdrant Points Initial  : 1525
+  Points Inserted        : 10
   Points Updated         : 0
-  Points Skipped (Unchg) : 300
+  Points Skipped (Unchg) : 311
   Points Failed          : 0
   Qdrant Points Final    : 1535
   Stale Points Detected  : 1214

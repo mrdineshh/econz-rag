@@ -21,7 +21,15 @@ MAX_SUGGESTIONS = 4
 _GENERIC_LABELS = {
     "response", "overview", "summary", "deliverable", "limitation notice", "key capabilities",
     "also in the knowledge base", "introduction", "conclusion", "next steps",
+    "what this is", "industry alignment", "about this document", "about the document",
 }
+
+# Next steps for an answer about a customer's own file: they act on that file, never on library topics or industries.
+_MATERIAL_OFFERS = [
+    ("EMAIL", "Draft an outreach email", "mail", "Draft a tailored outreach email based on this material"),
+    ("PRESENTATION", "Create a presentation", "deck", "Create a presentation from this material"),
+    ("PITCH", "Prepare a sales pitch", "mic", "Prepare a sales pitch for this material"),
+]
 
 # Order in which industries are offered; only those that exist in the knowledge base are used.
 _PREFERRED_INDUSTRIES = [
@@ -94,6 +102,7 @@ def build_suggestions(
     evidence_industries: Optional[Iterable[str]] = None,
     generated_types: Optional[Iterable[str]] = None,
     history_types: Optional[Iterable[str]] = None,
+    has_material: bool = False,
 ) -> List[Dict[str, str]]:
     """
     kind:
@@ -128,6 +137,11 @@ def build_suggestions(
         for dtype, label, template in offers[:3]:
             chips.append({"label": label, "icon": _OFFER_ICONS.get(dtype, "file"), "prompt": template.format(topic=phrase)})
         chips.append({"label": "Explore another industry", "icon": "search", "prompt": "What other industries does Econz have use cases for?"})
+
+    elif has_material:  # an answer about the user's own file: what to make from it, nothing about the library's topics or industries
+        for dtype, label, icon, prompt in _MATERIAL_OFFERS:
+            if dtype not in generated:
+                chips.append({"label": label, "icon": icon, "prompt": prompt})
 
     else:  # "answer"
         seen = set()

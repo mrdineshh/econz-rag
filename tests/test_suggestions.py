@@ -167,3 +167,24 @@ def test_responses_no_longer_carry_the_text_of_every_retrieved_chunk(server_modu
     # the ids a pitch revision relies on are unaffected: they are what turn history is checked against
     from src.storage.chat_store import get_turn_chunk_ids
     assert get_turn_chunk_ids("s1", "u1") == {"c1"}
+
+
+# ── an answer about the user's own file ────────────────────────────────────────────────────────────────────────────────────
+
+def test_an_answer_about_the_users_file_offers_things_to_make_from_it_not_library_topics():
+    chips = build_suggestions("answer", topic="which industry is this", section_labels=["What this is", "Student Support Agent"],
+                              evidence_industries=[], has_material=True)
+    labels = [c["label"] for c in chips]
+    assert labels == ["Draft an outreach email", "Create a presentation", "Prepare a sales pitch"]
+    assert not any("Manufacturing" in c["label"] or "More on" in c["label"] for c in chips)
+    assert all("this material" in c["prompt"] for c in chips)
+
+
+def test_a_step_already_taken_is_not_offered_again_for_the_file():
+    chips = build_suggestions("answer", has_material=True, history_types=["EMAIL"])
+    assert [c["label"] for c in chips] == ["Create a presentation", "Prepare a sales pitch"]
+
+
+def test_the_summary_heading_is_never_a_go_deeper_topic():
+    chips = build_suggestions("answer", section_labels=["What this is", "Industry Alignment", "Remote Patient Monitoring"], target_industries=["Healthcare"])
+    assert [c["label"] for c in chips][0] == "More on Remote Patient Monitoring"

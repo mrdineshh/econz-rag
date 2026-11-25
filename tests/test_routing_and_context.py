@@ -253,3 +253,26 @@ def test_remembering_never_stops_a_turn():
     state = ConversationState(conversation_id="x")
     cp._remember_context(state, _resolved("x"), "y", grounded=None)              # nothing answered: still fine
     assert state.metadata["context"]["last_instruction"] == "y"
+
+
+# ── a greeting in between: "give me some use cases" is a new question, not a rework of the answer before the greeting ───────
+
+def _greeting():
+    return GroundedResponse(query="hi", intent="CHAT", chunk_ids_used=[], is_grounded=True,
+                            sections=[GroundedSection(label="Reply", claims=[CitedClaim(text="Hello!", level=EvidenceLevel.FACT, chunk_ids=[])])])
+
+
+def test_a_reader_guess_of_rework_is_not_enough_after_a_greeting_when_the_message_points_at_nothing(monkeypatch):
+    """Seen live: after a greeting, 'give me some use cases' showed 'Reworking my previous answer' (the answer from before the greeting)."""
+    state = _state(("give me use cases for manufacturing quality inspection", _answer()), ("hi", _greeting()))
+    resp, _ = _refine(monkeypatch, state, "give me some use cases", _reading("rework"))
+    assert resp is None                                                                       # the normal pipeline answers it
+
+
+def test_the_same_reading_still_reworks_when_the_message_points_back_or_nothing_came_between(monkeypatch):
+    state = _state(("give me use cases for manufacturing quality inspection", _answer()), ("hi", _greeting()))
+    resp, _ = _refine(monkeypatch, state, "make that shorter", _reading("rework", length="short"))
+    assert resp is not None and resp.route == "rework"                                        # "that" points back: it is a rework
+    direct = _state(("give me use cases for manufacturing quality inspection", _answer()))
+    resp, _ = _refine(monkeypatch, direct, "give me some of those in brief", _reading("rework", length="short"))
+    assert resp is not None                                                                   # nothing came between: unchanged behaviour

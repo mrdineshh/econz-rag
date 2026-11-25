@@ -75,7 +75,7 @@ from src.attachments.evidence import (
 )
 from src.generation.capability_ideas import IDEAS_INTENT, find_capability_evidence, ideas_query, related_cases
 from src.generation.proposal import PROPOSAL_DELIVERABLE_RULES, mark_as_proposal
-from src.generation.render_markdown import is_generated_use_case, render_sections_markdown
+from src.generation.render_markdown import _GENERATED_INTENTS, is_generated_use_case, render_sections_markdown
 from src.generation.review_guidance import applicable_lessons, corrections_of, guidance_for, mandatory_guidance
 from src.generation.scope_gate import (
     ScopeVerdict,
@@ -83,6 +83,7 @@ from src.generation.scope_gate import (
     keep_relevant,
     needs_scope_check,
     out_of_scope_response as scope_out_of_scope_response,
+    asks_for_use_case_from_material,
     wants_new_use_case,
     wants_related_use_cases,
 )
@@ -120,6 +121,35 @@ def _rebuild_evidence(ids: List[str], query: str, state: ConversationState):
 _ASKS_FOR_A_DELIVERABLE_RE = re.compile(
     r"\b(make|create|generate|build|draft|prepare|write|produce|give me|turn\b[^.?!]{0,12}\binto)\b[^.?!]{0,40}?"
     r"\b(deck|presentation|ppt|pptx|slides?|e-?mail|document|doc|one[- ]?pager|pitch|report|proposal)\b", re.I)
+
+
+# Someone who attaches a file and says "go through this document" / "summarise this report" is pointing at the file, not asking
+# for a document to be made. Only an ask to make one ("make a deck from this", "I need a one-pager") counts.
+_MAKE_SOMETHING_RE = re.compile(
+    r"\b(i\s+(?:need|want)|can you (?:do|put together)|put together|convert\b[^.?!]{0,30}\binto)\b", re.I)
+
+
+_YES_RE = re.compile(r"^\s*(?:yes|yeah|yep|yup|sure|ok(?:ay)?|please|go ahead|do it|sounds good|that would be great|definitely)\b[\s,.!:;-]*", re.I)
+
+
+_USE_CASE_LABEL_RE = re.compile(r"^\s*\**\s*(?:Challenge|Solution|Outcome)\s*:\s*\**\s*", re.I)
+
+
+def without_use_case_labels(grounded):
+    """
+    A summary of the customer's file describes THEIR material, so its lines are not 'Challenge:' / 'Solution:' / 'Outcome:' lines: those are the
+    shape of an Econz use case, and "Solution: This document outlines a programme" reads as if Econz were proposing it. The writer's format
+    rules add them anyway (asking nicely in the prompt did not stop it), so they are removed here.
+    """
+    sections = []
+    for section in grounded.sections or []:
+        claims = [c.model_copy(update={"text": _USE_CASE_LABEL_RE.sub("", c.text or "", count=1) or c.text}) for c in section.claims]
+        sections.append(section.model_copy(update={"claims": claims}))
+    return grounded.model_copy(update={"sections": sections})
+
+
+def _asks_to_make_something(user_query: str) -> bool:
+    return bool(_ASKS_FOR_A_DELIVERABLE_RE.search(user_query) or _MAKE_SOMETHING_RE.search(user_query))
 
 
 def _is_deliverable_turn(turn) -> bool:
@@ -241,6 +271,10 @@ def _try_refine_turn(
         pointed = section_for_mention(prev, user_query)       # named by its title instead of its position
     _prior_blob = f"{assistant_text_of(prev, 3000)} {prior_standalone}"
     _reader_says_follow_up = reading is not None and reading.act in ("rework", "detail", "analysis")
+    if _reader_says_follow_up and state.turns and state.turns[-1] is not prev and not _POINTS_BACK_RE.search(user_query):
+        # A greeting or a refusal came after that answer, and this message points at nothing ("give me some use cases"). The reader's
+        # guess that it reworks the answer from before the greeting is not enough: it is a new question.
+        _reader_says_follow_up = False
     if pointed is None and not (_reader_says_follow_up or is_refinement_request(user_query, _prior_blob)
                                 or is_analysis_followup(user_query, _prior_blob)):
         return None
@@ -611,6 +645,18 @@ def _process_conversation_turn_unlocked(
         # follow-ups ("make it shorter", "now a one-pager on this") are built from it too.
         state.metadata = {**(state.metadata or {}), "attachments": [dict(a) for a in attachments]}
 
+    # The last answer offered to find what Econz could pitch for the attached file. A "yes" (or "yes, for the vice chancellor") is the
+    # reply to that offer: the file comes with it, and the message becomes the request it agreed to (before any "rework the last answer").
+    _offer_open = bool((state.metadata or {}).pop("attachment_offer", False)) if state.metadata else False
+    _accepted_offer = False
+    _saved_for_offer = (state.metadata or {}).get("attachments") or []
+    if _offer_open and not _fresh_attachments and _saved_for_offer and word_count(user_query) <= 30 and _YES_RE.match(user_query):
+        _extra = _YES_RE.sub("", user_query, count=1).strip(" ,.;:-")
+        user_query = ("Find me relevant use cases for this material, and say what we can pitch for it"
+                      + (f". Extra detail from the user: {_extra}" if _extra else ""))
+        attachments, _fresh_attachments, _accepted_offer = _saved_for_offer, True, True
+        print(f"[conversation_turn] the user accepted the offer to look for what to pitch for {len(attachments)} attached file(s)")
+
     # ── Step 1a++: "Prepare a sales pitch" right after a use-case answer is about THAT use case ──────
     # A request for a pitch / email / deck that names no topic of its own, right after an answer, can only mean "about that".
     # Searched as the literal words, "sales pitch use cases" finds the AI Sales Research Assistant and the pitch is written about
@@ -688,6 +734,14 @@ def _process_conversation_turn_unlocked(
         }
         for t in state.turns[-cfg.QUERY_UNDERSTANDING_HISTORY_WINDOW:]
     ]
+    # A question about a file that has just been attached is about that file. The topic of the earlier chat must not be folded into it
+    # ("which industry does this document align with" was answered about the remote patient monitoring deck made a turn before).
+    _about_the_file = bool(_att_items) and _fresh_attachments and not _asks_to_make_something(user_query)
+    _offer_next_step = _about_the_file and not _accepted_offer       # (once accepted, the answer is the pitch itself: no second offer)
+    _rewrite_state = state
+    if _about_the_file:
+        _history, _prior_standalone = [], ""
+        _rewrite_state = state.model_copy(update={"turns": [], "last_standalone_query": None})
     _paging_state = (state.metadata or {}).get("list_paging")     # a long list shown in pieces, if any
     if _history and _paging_state:
         from src.conversation.list_paging import paging_hint
@@ -825,7 +879,7 @@ def _process_conversation_turn_unlocked(
         )
 
     # ── Step 2b: Contextual Query Rewriting & Reference Resolution ───────────
-    resolved_query = rewrite_user_query(_understood_query, state)
+    resolved_query = rewrite_user_query(_understood_query, _rewrite_state)
     if _att_items and resolved_query.is_clarification_needed:
         # "this" refers to the attached material, so there is nothing ambiguous to ask about
         resolved_query = resolved_query.model_copy(update={
@@ -862,6 +916,16 @@ def _process_conversation_turn_unlocked(
         _plan_queries = getattr(getattr(resolved_query, "retrieval_plan", None), "search_queries", None)
         if isinstance(_plan_queries, list):
             _plan_queries.append(_topic)             # also search the library for the material's own topic
+        if not _asks_to_make_something(user_query):
+            # "this document" names the attachment; it is a question about it, not a request to produce a document.
+            _dl_intent = getattr(getattr(resolved_query, "retrieval_plan", None), "deliverable_intent", None)
+            if _dl_intent is not None and getattr(_dl_intent, "has_deliverable", False):
+                from src.generation.content_agent.models import DeliverableIntent as _DI
+                print(f"[conversation_turn] attachments present, no request to make anything: not a {_dl_intent.deliverable_type.value} request")
+                resolved_query.retrieval_plan.deliverable_intent = _DI(original_user_instruction=user_query)
+            if _understanding.category in (QueryCategory.DELIVERABLE, QueryCategory.DELIVERABLE_FOLLOWUP):
+                from dataclasses import replace as _replace_att
+                _understanding = _replace_att(_understanding, category=QueryCategory.RAG_QUERY, deliverable_type="", deliverable_types=[])
 
     # ── The user asks for the next part of a long list: same topic, same plan, next page ──────
     _continuing_list = bool(
@@ -1266,7 +1330,9 @@ def _process_conversation_turn_unlocked(
         # "Create a use case around this": the system does not write a new use case from material. It looks for what the library already
         # holds that relates to the material (use cases, then capabilities), exactly as for "find me a relevant use case".
         _asked_create = wants_new_use_case(condensed_request(user_query))
-        _asked_related = _asked_related or _asked_create
+        # ANY ask for a use case with a file attached is "what does the library have for this" (see scope_gate.asks_for_use_case_from_material):
+        # otherwise "can i get a use case for this" fell through and a use case was written from the customer's file alone.
+        _asked_related = _asked_related or _asked_create or asks_for_use_case_from_material(condensed_request(user_query))
         _scope = None
         if evidence_pkg.final_count > 0:
             _stage("checking", "Checking which library content relates to your material")
@@ -1597,6 +1663,7 @@ def _process_conversation_turn_unlocked(
     # When every requested deliverable was generated AND validated, the deliverable is the answer:
     # skip the second, full grounded-answer generation (several seconds) whose text nobody sees.
     _list_paging = None
+    _regenerate = None            # writes the same answer again (set where the answer is generated): one more try before a refusal
     _gen_extra: dict = {}         # extra arguments for the grounded answer: ideas mode, reviewed guidance
     _all_deliverables_ok = bool(deliverables) and all(
         getattr(d, "validation_status", "") == "PASS" for d in deliverables
@@ -1627,14 +1694,17 @@ def _process_conversation_turn_unlocked(
         if _guidance:
             _gen_extra["guidance"] = _guidance
             print(f"[conversation_turn] reviewed guidance applied ({len(_guidance)} chars)")
-        grounded_resp = generate_grounded_response(
-            query=_gen_query,
-            evidence_package=_gen_pkg,
-            knowledge_type="synthesis" if _ideas_mode else knowledge_type,
-            target_industry=_target_domain_label,
-            conversation_context=build_conversation_context(state),
-            **_gen_extra,
-        )
+        def _regenerate():
+            return generate_grounded_response(
+                query=_gen_query,
+                evidence_package=_gen_pkg,
+                knowledge_type="synthesis" if _ideas_mode else knowledge_type,
+                target_industry=_target_domain_label,
+                conversation_context=build_conversation_context(state),
+                **_gen_extra,
+            )
+
+        grounded_resp = _regenerate()
         # Verify and revise: an answer that ignores an applicable correction is rewritten once with it marked mandatory.
         if _guidance and not _ideas_mode and grounded_resp.sections and not grounded_resp.out_of_scope:
             try:
@@ -1716,10 +1786,31 @@ def _process_conversation_turn_unlocked(
     # out of scope. A fresh answer that COMPOSED a use case (a synthesis, or mostly reasoned beyond its evidence) is none of those: it
     # would show something that is not in the library as if it were, so it is not shown. (Deliverables, reworks and the user's own
     # attached material are handled elsewhere.)
-    if (not _ideas_mode and _scope_refusal is None and not deliverables and not _att_items
-            and not grounded_resp.error and not grounded_resp.out_of_scope and grounded_resp.sections
-            and getattr(grounded_resp, "generated", None) is None and is_generated_use_case(grounded_resp)):
-        print(f"[conversation_turn] the answer composed a use case ({grounded_resp.intent}); out of scope instead.")
+    def _composed(g) -> bool:
+        return bool(not _ideas_mode and _scope_refusal is None and not deliverables and not _att_items
+                    and not g.error and not g.out_of_scope and g.sections
+                    and getattr(g, "generated", None) is None and is_generated_use_case(g))
+
+    if _composed(grounded_resp) and _regenerate is not None and grounded_resp.intent not in _GENERATED_INTENTS:
+        # Judged by how well the claims match the library text they cite, and one sample of the model can be a bad one (a good answer to
+        # the welcome-card question was refused live once while the same question passed every time locally). Write it once more before
+        # refusing. (A request that is composed by its very kind - a synthesis - would only be composed again, so it is not retried.)
+        print(f"[conversation_turn] the answer looks composed (library_support={getattr(grounded_resp, 'library_support', None)}); writing it once more.")
+        try:
+            _second = _regenerate()
+        except Exception as _retry_exc:
+            _second = None
+            print(f"[conversation_turn] the second try failed ({type(_retry_exc).__name__}); keeping the first.")
+        if _second is not None and not _composed(_second) and not _second.error and not _second.out_of_scope and _second.sections:
+            print(f"[conversation_turn] the second try is backed by the library (library_support={getattr(_second, 'library_support', None)}); using it.")
+            grounded_resp = _second
+
+    if _composed(grounded_resp):
+        _levels = [getattr(c.level, "value", c.level) for s in (grounded_resp.sections or []) for c in s.claims]
+        print(f"[conversation_turn] the answer composed a use case ({grounded_resp.intent}); out of scope instead. "
+              f"library_support={getattr(grounded_resp, 'library_support', None)} (needs {cfg.LIBRARY_SUPPORT_MIN}) "
+              f"claims={len(_levels)} derived={_levels.count('DERIVED')} cited_chunks={len(grounded_resp.chunk_ids_used or [])} "
+              f"evidence_chunks={getattr(evidence_pkg, 'final_count', None)}")
         grounded_resp = scope_out_of_scope_response(
             resolved_query.standalone_query, ScopeVerdict("NONE", reasoning="The answer would have composed a use case that is not in the library."),
         )
@@ -1750,6 +1841,18 @@ def _process_conversation_turn_unlocked(
     except Exception as _disc_exc:                     # a follow-up is a convenience: it never stops an answer
         _asked_dim = ""
         print(f"[conversation_turn] discovery follow-up skipped ({type(_disc_exc).__name__}: {_disc_exc})")
+
+    # The file has been read and the question about it answered. The next step is the point of attaching it: what can Econz offer this
+    # customer? It is offered, not run: finding the related use cases and capabilities costs several model calls, so it waits for a yes.
+    # (Not after an ask for use cases: that was already answered from the library, as ideas or a refusal, and the offer would repeat it.)
+    _file_answer = False
+    if (_offer_next_step and grounded_resp is not None and not grounded_resp.error
+            and not grounded_resp.out_of_scope and getattr(grounded_resp, "sections", None)
+            and not _ideas_mode and getattr(grounded_resp, "intent", "") != IDEAS_INTENT
+            and not (asks_for_use_case_from_material(user_query) or wants_related_use_cases(user_query) or wants_new_use_case(user_query))):
+        _file_answer = True            # it says what the customer's file is about: labelled so, never as a "generated use case"
+        grounded_resp = without_use_case_labels(grounded_resp).model_copy(update={"follow_up": cfg.ATTACHMENT_NEXT_STEP_QUESTION})
+        state.metadata = {**(state.metadata or {}), "attachment_offer": True}
 
     # A cancelled turn must not become part of the conversation state.
     if cancel_event is not None and cancel_event.is_set():
@@ -1831,4 +1934,5 @@ def _process_conversation_turn_unlocked(
         proposal_basis=bool(_proposal_basis and deliverables),
         coverage_note=_coverage_note,
         list_paging=_list_paging,
+        route="file" if _file_answer else "",
     )

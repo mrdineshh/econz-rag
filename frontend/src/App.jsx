@@ -25,11 +25,15 @@ import {
   disconnectDrive,
   uploadDeliverableToDrive,
   fetchNotices,
+  fetchMyRequests,
   markNoticesSeen,
 } from './lib/api.js';
 import { StreamCancelledError } from './lib/sse.js';
 import { classifyFailure } from './lib/errors.js';
-import { OFFLINE_NOTICE } from './lib/uiText.js';
+import { OFFLINE_NOTICE, ADMIN_PAGES } from './lib/uiText.js';
+import { shortTitle } from './lib/chatTitle.js';
+import { handledIds, handledToast, loadSeen, saveSeen, unseenHandled } from './lib/myRequests.js';
+import { CONTEXT_INLINE_MIN, SIDEBAR_INLINE_MIN, isOverlay, panelChange } from './lib/layout.js';
 import { useToast } from './hooks/useToast.js';
 import { AuthGate } from './components/AuthGate.jsx';
 import { Sidebar } from './components/Sidebar.jsx';
@@ -68,6 +72,7 @@ const OFFLINE_RESPONSE = {
 };
 
 const EMPTY_FILES = [];
+// (SIDEBAR_INLINE_MIN and CONTEXT_INLINE_MIN, the widths at which the side panels start to float, are in lib/layout.js)
 
 // Collision-free ids (Date.now() repeats within a millisecond, e.g. a double click).
 function makeId(prefix) {
@@ -84,10 +89,11 @@ export default function App() {
   const [signInError, setSignInError] = useState('');
   // Decided once: does this browser probably have a saved session? (see lib/signIn.js)
   const [returningVisitor] = useState(() => likelySignedIn());
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() => typeof window === 'undefined' || window.innerWidth >= SIDEBAR_INLINE_MIN);
   // The context panel is docked beside the conversation on wide screens (open by default there) and an
   // overlay on narrow ones (closed by default); the top-bar button opens and closes it at every width.
-  const [contextOpen, setContextOpen] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 1200);
+  const [contextOpen, setContextOpen] = useState(() => typeof window !== 'undefined' && window.innerWidth >= CONTEXT_INLINE_MIN);
+  const [viewportW, setViewportW] = useState(() => (typeof window === 'undefined' ? 1440 : window.innerWidth));
   const [profileOpen, setProfileOpen] = useState(false);
   const [driveStatus, setDriveStatus] = useState({ connected: false, google_account_email: null });
 
@@ -155,6 +161,21 @@ export default function App() {
     }
   };
 
+  // ── Zoom and window size: when a side panel would start to float over the page it is closed, and opened again when it fits ──
+  useEffect(() => {
+    let last = window.innerWidth;
+    const onResize = () => {
+      const width = window.innerWidth;
+      const change = panelChange(last, width);
+      if (change.context !== null) setContextOpen(change.context);
+      if (change.sidebar !== null) setSidebarOpen(change.sidebar);
+      setViewportW(width);
+      last = width;
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
   // ── Role: the server says whether this sign-in is the administrator ──────────
   useEffect(() => {
     if (!user) {
@@ -175,6 +196,35 @@ export default function App() {
   // ── Everyone is told when use cases are added to the library ─────────────────
   // On sign-in, and again when the window is focused: use cases added since this person last looked are announced once in a toast
   // (their names and industries); the last 15 days stay listed under "New in the library" in the Context panel.
+  // What became of the use cases this person asked for. A handled one is announced once in a toast and marked "New" in the profile
+  // until they have opened it; the list itself stays under "Your requests".
+  const [myRequests, setMyRequests] = useState([]);
+  const [seenHandled, setSeenHandled] = useState(() => loadSeen());
+  useEffect(() => {
+    if (!user) { setMyRequests([]); return undefined; }
+    let alive = true;
+    let toasted = false;
+    const check = async () => {
+      try {
+        const { requests } = await fetchMyRequests();
+        if (!alive) return;
+        setMyRequests(requests || []);
+        const line = toasted ? '' : handledToast(unseenHandled(requests, loadSeen()));
+        if (line) { toasted = true; showToast(line, 10000); }
+      } catch { /* a missed check is fine: the next focus catches up */ }
+    };
+    check();
+    window.addEventListener('focus', check);
+    return () => { alive = false; window.removeEventListener('focus', check); };
+  }, [user, showToast]);
+  useEffect(() => {                                    // opening the profile is "looking": the New tags show once, then clear
+    if (!profileOpen || !myRequests.length) return;
+    const ids = handledIds(myRequests);
+    const timer = setTimeout(() => { saveSeen([...loadSeen(), ...ids]); setSeenHandled(loadSeen()); }, 2500);
+    return () => clearTimeout(timer);
+  }, [profileOpen, myRequests]);
+  const unseenRequests = unseenHandled(myRequests, seenHandled).length;
+
   const [notices, setNotices] = useState(null);
   useEffect(() => {
     if (!user) { setNotices(null); return undefined; }
@@ -315,7 +365,7 @@ export default function App() {
         const dbSessions = await fetchSessions();
         if (dbSessions?.length > 0) {
           const formatted = dbSessions.map((s) => ({
-            id: s.session_id, title: s.title, turns: [], turnCount: s.turn_count,
+            id: s.session_id, title: s.title, turns: [], turnCount: s.turn_count, updatedAt: s.updated_at,
           }));
           setSessions([freshSession, ...formatted]);
           setActiveSessionId(newId);
@@ -373,6 +423,7 @@ export default function App() {
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) || { id: '', title: 'New Conversation', turns: [] };
   const turns = activeSession.turns || [];
+  const liveTurn = turns.find((t) => t.loading);          // the answer being prepared, if any (the robot beside the chat bar follows its stage)
 
   // ── Scroll-follow ────────────────────────────────────────────────────────────
   // Follow growing content (new turns, streamed text, reveal ticks) only while the user is
@@ -516,7 +567,7 @@ export default function App() {
       prev.map((s) => {
         if (s.id !== currentSessionId) return s;
         const updatedTitle = (!s.turns || s.turns.length === 0)
-          ? (query.length > 28 ? query.slice(0, 28) + '…' : query)
+          ? shortTitle(query)
           : s.title;
         return {
           ...s, title: updatedTitle,
@@ -615,6 +666,18 @@ export default function App() {
           };
         })
       );
+      // The server names a new conversation with the model a moment after the first answer is saved.
+      // Pick that name up quietly (the trimmed question shows until then).
+      if (priorTurns.length === 0) {
+        [4000, 12000].forEach((ms) => setTimeout(async () => {
+          try {
+            const fresh = await fetchSessions();
+            const titles = new Map((fresh || []).map((r) => [r.session_id, r.title]));
+            setSessions((prev) => prev.map((s) => (titles.has(s.id) && titles.get(s.id) && titles.get(s.id) !== s.title
+              ? { ...s, title: titles.get(s.id) } : s)));
+          } catch { /* the trimmed name stays */ }
+        }, ms));
+      }
       // If the server answered under a different session id, follow it — otherwise the active
       // session would no longer exist and the conversation (and any pitch edits) would vanish.
       if (returnedId !== currentSessionId) {
@@ -718,6 +781,27 @@ export default function App() {
     );
   }
 
+  // ── The administrator's pages (use case requests, knowledge ingestion, bug reports): one at a time, in the main area ──
+  const closePages = () => { setIngestionOpen(false); setRequestsOpen(false); setAdminOpen(false); };
+  const openPage = (name) => {
+    setProfileOpen(false);
+    setIngestionOpen(name === 'ingestion');
+    setRequestsOpen(name === 'requests');
+    setAdminOpen(name === 'bugs');
+  };
+  const page = !isAdmin ? null : ingestionOpen ? ADMIN_PAGES.ingestion : requestsOpen ? ADMIN_PAGES.requests : adminOpen ? ADMIN_PAGES.bugs : null;
+  const adminPages = isAdmin ? (
+    <>
+      <AdminIngestionPanel open={ingestionOpen} onClose={closePages} onChanged={refreshIngestion} showToast={showToast} />
+      <AdminBugsPanel open={adminOpen} onClose={closePages} onCountsChange={(counts) => setOpenBugs(counts?.open || 0)} showToast={showToast} />
+      <AdminRequestsPanel
+        open={requestsOpen}
+        onClose={closePages}
+        onCountsChange={(counts) => { setOpenRequests(counts?.open || 0); lastRequestsRef.current = counts?.open || 0; }}
+        showToast={showToast}
+      />
+    </>
+  ) : null;
   if (!user) {
     return <AuthGate onLogin={handleGoogleLogin} signingIn={signingIn} error={signInError} />;
   }
@@ -728,8 +812,8 @@ export default function App() {
         isOpen={sidebarOpen}
         sessions={sessions}
         activeSessionId={activeSessionId}
-        onNewChat={handleNewChat}
-        onSelectSession={setActiveSessionId}
+        onNewChat={() => { closePages(); handleNewChat(); }}
+        onSelectSession={(id) => { closePages(); setActiveSessionId(id); }}
         onDeleteSession={handleDeleteSession}
         onRenameSession={handleRenameSession}
       />
@@ -745,8 +829,13 @@ export default function App() {
           onOpenProfile={() => setProfileOpen(true)}
           contextOpen={contextOpen}
           onToggleContext={() => setContextOpen((o) => !o)}
-          alertCount={isAdmin ? openBugs + openRequests + (ingestion.unseen || 0) : 0}
+          profileAlertCount={(isAdmin ? openBugs + openRequests + (ingestion.unseen || 0) : 0) + unseenRequests}
+          page={page}
         />
+
+        {adminPages}
+
+        {!page && (<>
 
         <div className="thread" ref={threadRef} onScroll={handleThreadScroll} role="main" aria-label="Conversation thread">
           <div className="thread-inner" ref={threadInnerRef}>
@@ -790,13 +879,28 @@ export default function App() {
           attachments={attachments}
           onAttachFiles={handleAttachFiles}
           onRemoveAttachment={handleRemoveAttachment}
+          stage={liveTurn?.stream?.stage || ''}
+          stageLabel={liveTurn?.stream?.label || ''}
         />
+        </>)}
       </main>
+
+      {((contextOpen && isOverlay('context', viewportW)) || (sidebarOpen && isOverlay('sidebar', viewportW))) && (
+        <div
+          className="panel-scrim"
+          aria-hidden="true"
+          onClick={() => {
+            if (isOverlay('context', viewportW)) setContextOpen(false);
+            if (isOverlay('sidebar', viewportW)) setSidebarOpen(false);
+          }}
+        />
+      )}
 
       <ContextPanel
         turn={latestAnsweredTurn(turns)}
         open={contextOpen}
         onClose={() => setContextOpen(false)}
+        onOpen={() => setContextOpen(true)}
         onSelectPrompt={handleSelectPrompt}
         bugContext={buildBugContext({
           sessionId: activeSessionId,
@@ -805,43 +909,8 @@ export default function App() {
           page: typeof window !== 'undefined' ? window.location.href : '',
         })}
         showToast={showToast}
-        isAdmin={isAdmin}
-        openBugs={openBugs}
-        onOpenAdmin={() => setAdminOpen(true)}
-        openRequests={openRequests}
-        onOpenRequests={() => setRequestsOpen(true)}
-        ingestion={ingestion}
-        onOpenIngestion={() => setIngestionOpen(true)}
         notices={notices}
       />
-
-      {isAdmin && (
-        <AdminIngestionPanel
-          open={ingestionOpen}
-          onClose={() => setIngestionOpen(false)}
-          onChanged={refreshIngestion}
-          showToast={showToast}
-        />
-      )}
-
-
-      {isAdmin && (
-        <AdminBugsPanel
-          open={adminOpen}
-          onClose={() => setAdminOpen(false)}
-          onCountsChange={(counts) => setOpenBugs(counts?.open || 0)}
-          showToast={showToast}
-        />
-      )}
-
-      {isAdmin && (
-        <AdminRequestsPanel
-          open={requestsOpen}
-          onClose={() => setRequestsOpen(false)}
-          onCountsChange={(counts) => { setOpenRequests(counts?.open || 0); lastRequestsRef.current = counts?.open || 0; }}
-          showToast={showToast}
-        />
-      )}
 
       <ProfilePanel
         open={profileOpen}
@@ -852,6 +921,15 @@ export default function App() {
         onConnectDrive={handleConnectDrive}
         onDisconnectDrive={handleDisconnectDrive}
         onLogout={() => { setProfileOpen(false); handleLogout(); }}
+        isAdmin={isAdmin}
+        myRequests={myRequests}
+        seenRequests={seenHandled}
+        openRequests={openRequests}
+        ingestion={ingestion}
+        openBugs={openBugs}
+        onOpenRequests={() => openPage('requests')}
+        onOpenIngestion={() => openPage('ingestion')}
+        onOpenBugs={() => openPage('bugs')}
       />
 
       <Toast message={toast} />

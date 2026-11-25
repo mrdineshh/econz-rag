@@ -88,14 +88,25 @@ def test_it_does_not_apply_to_an_unrelated_question(learning, monkeypatch):
     assert review_store.lessons_for("fraud detection for retail banks") == []
 
 
-def test_an_unsupported_expectation_is_no_lesson_and_is_reported_as_a_gap(learning, monkeypatch):
+def test_an_unsupported_expectation_that_asks_for_a_use_case_is_no_lesson_and_is_reported_as_a_gap(learning, monkeypatch):
+    wanted = "I expected a solution that predicts hospital readmissions for rural clinics"
+    _fake_check(monkeypatch, "unsupported")
+    _seed("user-1")
+    _rate(learning, "user-1", "down", wanted)
+
+    assert review_store.lessons_for(QUESTION) == []
+    [item] = request_store.list_requests("open")["requests"]
+    assert item["request"] == wanted and item["outcome"] == "feedback" and item["user_email"] == "asha@econz.net"
+
+
+def test_an_unsupported_expectation_that_asks_for_facts_is_no_lesson_and_is_not_reported(learning, monkeypatch):
+    """Only a use case someone wants and the library lacks reaches the administrator: numbers and prices are not theirs to add."""
     _fake_check(monkeypatch, "unsupported")
     _seed("user-1")
     _rate(learning, "user-1", "down", EXPECTED)
 
     assert review_store.lessons_for(QUESTION) == []
-    [item] = request_store.list_requests("open")["requests"]
-    assert item["request"] == EXPECTED and item["outcome"] == "feedback" and item["user_email"] == "asha@econz.net"
+    assert request_store.list_requests("open")["requests"] == []
 
 
 def test_an_unchecked_expectation_changes_nothing(learning, monkeypatch):

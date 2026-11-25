@@ -58,6 +58,13 @@ export function followUpChips(topic) {
   ];
 }
 
+/** The administrator's pages: what the top bar shows while one is open. */
+export const ADMIN_PAGES = {
+  ingestion: { icon: 'layers', title: 'Knowledge Ingestion', subtitle: 'Add, process and publish knowledge sources for the AI assistant.' },
+  requests: { icon: 'inbox', title: 'Use Case Requests', subtitle: 'Review and manage incoming use case requests from your users.' },
+  bugs: { icon: 'bug', title: 'Bug Reports', subtitle: 'Track, prioritize and resolve issues reported by users.' },
+};
+
 /** Used when the model returns an email without a sign-off. */
 export const DEFAULT_EMAIL_SIGN_OFF = 'Best regards,';
 
@@ -71,6 +78,7 @@ export const WELCOME = {
   badge: 'Econz Enterprise Intelligence',
   heading: 'How can Econz help your sales team today?',
   subheading: 'Explore use cases by industry, then turn them into a pitch, an email, a presentation or a one-pager.',
+  robotSays: "Hi! I'm Econz, your AI assistant. How can I help you today?",
   cards: [
     { id: 'start-usecases', icon: 'search', category: 'Explore', title: 'Use cases by industry',
       desc: 'See what Econz has built, with the challenge, solution and outcome for each.',

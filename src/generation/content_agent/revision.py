@@ -143,7 +143,7 @@ def execute_revision(
         )
     else:
         _emit("drafting", "Writing a fresh version and validating it")
-        # The ORIGINAL request drives regeneration â€” never the previously generated output.
+        # The ORIGINAL request drives regeneration - never the previously generated output.
         result = run_content_agent(
             deliverable_type=dtype,
             generation_view=gen_view,

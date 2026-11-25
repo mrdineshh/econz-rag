@@ -9,20 +9,20 @@ import { BugReport } from './BugReport.jsx';
 import { buildContext } from '../lib/contextData.js';
 
 export function ContextPanel({
-  turn, open, onClose, onSelectPrompt,
-  bugContext = {}, showToast, isAdmin = false, openBugs = 0, onOpenAdmin,
-  openRequests = 0, onOpenRequests,   ingestion = null, onOpenIngestion,
+  turn, open, onClose, onOpen, onSelectPrompt,
+  bugContext = {}, showToast,
   notices = null,
 }) {
   const ctx = buildContext(turn);
   const { confidence } = ctx;
 
   return (
+    <>
     <aside className={`context-panel${open ? ' is-open' : ''}`} aria-label="Answer context">
       <div className="context-head">
         <span className="context-title"><Icon name="layers" /> Context</span>
-        <button type="button" className="icon-btn context-close" onClick={onClose} aria-label="Close context panel">
-          <Icon name="close" />
+        <button type="button" className="icon-btn context-collapse" onClick={onClose} aria-label="Collapse context panel" title="Collapse">
+          <Icon name="chevronright" />
         </button>
       </div>
 
@@ -110,56 +110,15 @@ export function ContextPanel({
       )}
 
       <div className="context-footer">
+        {/* One "Report a bug" for everyone. The administrator's list of reports is in the profile, with the other administrator tools. */}
         <BugReport context={bugContext} showToast={showToast} />
-
-        {isAdmin && (
-          <section className="context-block" aria-label="Administrator">
-            <h3 className="context-label">Administrator</h3>
-            <ul className="context-list">
-              <li>
-                <button type="button" className="context-row" onClick={onOpenRequests}>
-                  <span className="context-row-lead">
-                    <Icon name="bulb" />
-                    <span className="context-row-title">Use case requests</span>
-                  </span>
-                  <span className="context-row-trail">
-                    {openRequests > 0 && <span className="pill pill--off" aria-label={`${openRequests} waiting`}>{openRequests} waiting</span>}
-                    <Icon name="chevronright" className="context-row-icon" />
-                  </span>
-                </button>
-              </li>
-              <li>
-                <button type="button" className="context-row" onClick={onOpenIngestion}>
-                  <span className="context-row-lead">
-                    <Icon name="file" />
-                    <span className="context-row-title">Knowledge ingestion</span>
-                  </span>
-                  <span className="context-row-trail">
-                    {ingestion?.running && <span className="pill pill--off" aria-label="An ingestion is running">Running</span>}
-                    {!ingestion?.running && ingestion?.candidate_ready && <span className="pill pill--off" aria-label="Ready to make live">Ready to go live</span>}
-                    {!ingestion?.running && !ingestion?.candidate_ready && ingestion?.unseen > 0 && (
-                      <span className="pill pill--off" aria-label={`${ingestion.unseen} finished`}>{ingestion.unseen} finished</span>
-                    )}
-                    <Icon name="chevronright" className="context-row-icon" />
-                  </span>
-                </button>
-              </li>
-              <li>
-                <button type="button" className="context-row" onClick={onOpenAdmin}>
-                  <span className="context-row-lead">
-                    <Icon name="bug" />
-                    <span className="context-row-title">Bug reports</span>
-                  </span>
-                  <span className="context-row-trail">
-                    {openBugs > 0 && <span className="pill pill--off" aria-label={`${openBugs} open`}>{openBugs} open</span>}
-                    <Icon name="chevronright" className="context-row-icon" />
-                  </span>
-                </button>
-              </li>
-            </ul>
-          </section>
-        )}
       </div>
     </aside>
+    {!open && onOpen && (
+      <button type="button" className="context-reopen" onClick={onOpen} aria-label="Open context panel" title="Open context panel">
+        <Icon name="chevronleft" />
+      </button>
+    )}
+    </>
   );
 }

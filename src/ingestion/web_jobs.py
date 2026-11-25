@@ -42,6 +42,29 @@ def _tail(text: str, lines: int = 12) -> str:
     return "\n".join((text or "").strip().splitlines()[-lines:])
 
 
+_STEP_WORDS = {
+    "phase1_inventory": "Reading the files in the bucket", "phase2_chunking": "Splitting the files into sections",
+    "phase3_db_dry_run": "Checking the database", "phase3_db_write": "Saving to the database", "phase4_index": "Building the search index",
+}
+
+
+def failure_reason(report: Dict[str, Any], output: str = "") -> str:
+    """
+    Why a run stopped, most useful line first: the step that failed and its own message ("Building the search index stopped: Reconciliation
+    mismatch ..."), then the other notes. The note that says nothing was ingested here before is background, not a reason, so it goes last
+    (it used to come first, and the panel showed it as the cause of every first failure).
+    """
+    lines: List[str] = []
+    for step in report.get("steps") or []:
+        if step.get("exit_code") not in (0, None):
+            what = _STEP_WORDS.get(step.get("name", ""), step.get("name", "A step"))
+            lines.append(f"{what} stopped: {step.get('note') or 'it failed (see the report)'}")
+    notes = [n for n in report.get("notes", []) if n]
+    background = [n for n in notes if n.startswith("There is no earlier ingested state")]
+    lines += [n for n in notes if n not in background and n not in lines] + background
+    return "\n".join(lines) or _tail(output)
+
+
 class JobManager:
     def __init__(self, root: Path = PROJECT_ROOT, state_factory: Optional[Callable[[], Any]] = None, store: Any = ingestion_store,
                  popen: Callable[..., Any] = subprocess.Popen, python: str = sys.executable, timeout_s: float = DEFAULT_TIMEOUT_S,
@@ -140,7 +163,7 @@ class JobManager:
         if code not in (0, 10):                               # 1 failed, 2 refused
             shutil.rmtree(run_dir / "qdrant_candidate", ignore_errors=True)    # a failed run keeps no copy of the index in the service's memory
             self.store.finish_run(pk, status="failed", result=report.get("result", "FAILED"), exit_code=code, summary=summary,
-                                  report=text, error="\n".join(report.get("notes", [])) or _tail(output))
+                                  report=text, error=failure_reason(report, output))
             return
 
         candidate_key, points = "", None

@@ -20,6 +20,9 @@ export default defineConfig({
     // Stable Rollup (Vite 5) - split large vendor libs for correct init order
     rollupOptions: {
       output: {
+        // Ensure every asset (CSS, images) gets a content-hash in its filename so
+        // browsers never serve a stale cached file after a redeploy.
+        assetFileNames: 'assets/[name]-[hash][extname]',
         manualChunks(id) {
           if (id.includes('node_modules/firebase')) {
             return 'firebase-vendor';

@@ -38,9 +38,9 @@ PostgreSQL chunks table (source of truth)
 | :--- | :--- |
 | **PostgreSQL Source Chunks** | `321` |
 | **Qdrant Points Final** | `1535` |
-| **Points Inserted** | `21` |
+| **Points Inserted** | `10` |
 | **Points Updated** | `0` |
-| **Points Skipped (Unchanged)** | `300` |
+| **Points Skipped (Unchanged)** | `311` |
 | **Points Failed** | `0` |
 | **Stale Points Detected** | `1214` |
 | **Embedding Model** | `models/gemini-embedding-001` |

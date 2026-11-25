@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src.storage import bug_store
 from src.storage.chat_store import init_chat_tables
 
-ADMIN_EMAIL = "jithin@demo.econz.net"
+ADMIN_EMAIL = "dinesh.h@econz.net"
 PNG = b"\x89PNG\r\n\x1a\n" + b"fake-png-body" * 10
 JPEG = b"\xff\xd8\xff\xe0" + b"fake-jpeg-body" * 10
 
@@ -44,7 +44,7 @@ def server_module(monkeypatch, tmp_path):
     server.app.dependency_overrides[server.get_current_uid] = who
     server._USER_CONTACTS.clear()
     server._VERIFIED_EMAILS.clear()
-    server._USER_CONTACTS["admin-1"] = {"name": "Jithin", "email": ADMIN_EMAIL}
+    server._USER_CONTACTS["admin-1"] = {"name": "Dinesh", "email": ADMIN_EMAIL}
     server._VERIFIED_EMAILS["admin-1"] = ADMIN_EMAIL
     server._USER_CONTACTS["user-1"] = {"name": "Asha", "email": "asha@econz.net"}
     server._VERIFIED_EMAILS["user-1"] = "asha@econz.net"
@@ -74,7 +74,10 @@ def test_me_tells_the_admin_from_everyone_else(server_module):
 
 def test_the_default_administrators(server_module):
     from src.config import cfg
-    assert cfg.ADMIN_EMAILS == {"vaishnavi.n@econz.net", "jithin@demo.econz.net"}
+    assert cfg.ADMIN_EMAILS == {"vaishnavi.n@econz.net", "dinesh.h@econz.net"}
+    for former in ("jithin@demo.econz.net", "ratnesh@demo.econz.net"):               # not administrators (nobody is one by default beyond these two)
+        server_module._remember_contact("x", {"email": former, "email_verified": True})
+        assert server_module._is_admin("x") is False
     server_module._remember_contact("v", {"email": "Vaishnavi.N@econz.net", "email_verified": True})
     assert server_module._is_admin("v") is True                   # signed in with a verified Google account
     server_module._remember_contact("v", {"email": "vaishnavi.n@econz.net", "email_verified": False})

@@ -2,14 +2,16 @@
  * src/components/AdminRequestsPanel.jsx
  * The administrator's inbox of use cases people asked for that the library does not have: who is waiting,
  * what for, whether they were declined or given ideas, an email link to answer them, and a way to mark
- * each one handled. Opened from the Context panel (administrators only); the server refuses everyone else.
+ * each one handled. A page in the main area, opened from the profile (administrators only); the server refuses everyone else.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Icon } from './Icon.jsx';
+import { PageEmpty, PageToolbar } from './AdminPageParts.jsx';
 import { fetchAdminRequests, setRequestStatus } from '../lib/api.js';
 import { formatWhen } from '../lib/bugReport.js';
 import { demandNote, keptUntil, requestMailto, whoIsWaiting } from '../lib/requests.js';
+import { REQUEST_TYPES, filterRequests } from '../lib/adminPage.js';
 
 const TABS = [
   { key: 'open', label: 'Waiting' },
@@ -113,7 +115,8 @@ export function AdminRequestsPanel({ open, onClose, onCountsChange, showToast })
   const [data, setData] = useState({ requests: [], counts: { open: 0, handled: 0 } });
   const [state, setState] = useState('loading');     // loading | ready | error
   const [message, setMessage] = useState('');
-  const closeRef = useRef(null);
+  const [search, setSearch] = useState('');
+  const [type, setType] = useState('all');
 
   const load = useCallback(async (which) => {
     setState('loading');
@@ -134,56 +137,47 @@ export function AdminRequestsPanel({ open, onClose, onCountsChange, showToast })
     if (!open) return undefined;
     const onKey = (e) => { if (e.key === 'Escape') onClose?.(); };
     window.addEventListener('keydown', onKey);
-    closeRef.current?.focus();
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
   if (!open) return null;
 
+  const tabs = TABS.map(({ key, label }) => ({
+    key, label, count: key === 'all' ? data.counts.open + data.counts.handled : data.counts[key === 'open' ? 'open' : 'handled'],
+  }));
+  const shown = filterRequests(data.requests, search, type);
+
   return (
-    <>
-      <div className="profile-backdrop" onClick={onClose} aria-hidden="true" />
-      <aside className="profile-panel admin-panel" role="dialog" aria-modal="true" aria-label="Use case requests">
-        <div className="profile-head">
-          <span className="profile-title"><Icon name="inbox" /> Use case requests</span>
-          <span className="admin-head-actions">
-            <button type="button" className="icon-btn" onClick={() => load(tab)} aria-label="Refresh"><Icon name="refresh" /></button>
-            <button ref={closeRef} type="button" className="icon-btn" onClick={onClose} aria-label="Close use case requests"><Icon name="close" /></button>
-          </span>
-        </div>
-
-        <p className="profile-note">People who asked for a use case the library does not have, including material they attached (with a short brief of what it is). Material a person chose to send is kept 15 days, then deleted. Write the use case, then mark the request handled.</p>
-
-        <div className="admin-tabs" role="tablist">
-          {TABS.map(({ key, label }) => {
-            const count = key === 'all' ? data.counts.open + data.counts.handled : data.counts[key === 'open' ? 'open' : 'handled'];
-            return (
-              <button
-                key={key} type="button" role="tab" aria-selected={tab === key}
-                className={`admin-tab${tab === key ? ' is-active' : ''}`} onClick={() => setTab(key)}
-              >
-                {label} <span className="admin-tab-count">{count}</span>
-              </button>
-            );
-          })}
-        </div>
+    <section className="admin-page" aria-label="Use case requests">
+      <div className="admin-page-inner">
+        <PageToolbar
+          tabs={tabs} tab={tab} onTab={setTab} onRefresh={() => load(tab)}
+          search={search} onSearch={setSearch} searchLabel="Search requests..."
+          filters={REQUEST_TYPES} filter={type} onFilter={setType} filterLabel="Filter by what they were told"
+        />
 
         {state === 'error' ? (
           <p className="bug-error" role="alert">{message} <button type="button" className="pitch-link-btn" onClick={() => load(tab)}>Retry</button></p>
         ) : state === 'loading' && data.requests.length === 0 ? (
-          <p className="context-empty" role="status">Loading…</p>
+          <p className="context-empty" role="status">Loading...</p>
         ) : data.requests.length === 0 ? (
-          <p className="context-empty"><Icon name="inbox" /> {tab === 'open' ? 'Nobody is waiting for a use case.' : 'Nothing here yet.'}</p>
+          <PageEmpty
+            kind="inbox"
+            title={tab === 'open' ? 'No pending use case requests' : 'Nothing here yet'}
+            text={tab === 'open'
+              ? 'A request appears here when someone asks for a use case the library does not have, with a short brief of any file they attached.'
+              : 'Requests you have handled will be listed here.'}
+          />
+        ) : shown.length === 0 ? (
+          <PageEmpty kind="inbox" title="No request matches" text="Try a different word, or clear the filter." />
         ) : (
           <ul className="admin-bugs">
-            {data.requests.map((item) => (
+            {shown.map((item) => (
               <RequestCard key={item.id} item={item} onChanged={() => load(tab)} showToast={showToast} />
             ))}
           </ul>
         )}
-      </aside>
-    </>
+      </div>
+    </section>
   );
 }
-
-export default AdminRequestsPanel;

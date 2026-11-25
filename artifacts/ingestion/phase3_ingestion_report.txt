@@ -1,9 +1,9 @@
 ========================================================================
   ECONZ RAG PIPELINE — PHASE 3: POSTGRESQL PERSISTENCE REPORT
 ========================================================================
-Generated At          : 2026-11-18T06:44:10.993725+00:00
-Input Manifest        : C:\Users\GCPINT~1\AppData\Local\Temp\claude\1e7a851d22533eda\bfa53bab-764b-47a7-be46-9b48a65106d0\scratchpad\e2e_fix\runs\20261118_121353\chunk_manifest.json
-Manifest Generated At : 2026-11-18T06:44:02.094901+00:00
+Generated At          : 2026-11-24T04:59:35.524052+00:00
+Input Manifest        : C:\Users\GCP Intern 1\RAG-LLM\artifacts\ingestion\runs\20261124_102908\chunk_manifest.json
+Manifest Generated At : 2026-11-24T04:59:20.616151+00:00
 Execution Status      : SUCCESS
 Validation Passed     : True
 Dry Run Mode          : False

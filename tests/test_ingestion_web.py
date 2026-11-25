@@ -42,6 +42,12 @@ class MemStorage:
     def list_prefixes(self, prefix):
         return sorted({n[len(prefix):].split("/")[0] for n in self.objects if n.startswith(prefix) and "/" in n[len(prefix):]})
 
+    def list_names(self, prefix, limit=50):
+        return sorted(n for n in self.objects if n.startswith(prefix) and "/" not in n[len(prefix):])[:limit]
+
+    def count_objects(self, prefix, suffix=""):
+        return sum(1 for n in self.objects if n.startswith(prefix) and n.endswith(suffix))
+
 
 FULL = (b"---\nindustry: BFSI\ndoc_type: use-cases\ntitle: Fraud cases\nprimary_audience: Sales\ntags: [fraud]\n"
         b"last_updated: '2026-10-22'\n---\n\n## Fraud\nText.\n")
@@ -489,3 +495,78 @@ def test_only_one_run_at_a_time_and_no_second_apply_while_a_result_waits(db):
     assert manager(db, fake_cli(db, 10, result="CHANGES FOUND")).start("check", "a")["status"] == "succeeded"   # a check is still allowed
     with pytest.raises(ValueError):
         manager(db, fake_cli(db, 0)).start("delete", "a")
+
+
+
+# ── tagging: a file added from the panel is tagged the way the library's own files are ───────────────────────────────────────
+
+HRM_FILE = b"# Use Case: Autonomous HR Recruitment Agent\n\n## Overview\nText.\n\n## Interview screening\nMore recruiting text.\n"
+
+
+def test_a_new_industry_keeps_the_spelling_the_admin_typed():
+    """Seen live: 'Human Resource Management (HRM)' was written into the header as 'Human Resource Management Hrm'."""
+    result = web_sources.upload(MemStorage({"sources/bfsi/a.md": b"x"}), "hr.md", HRM_FILE, "Human Resource Management (HRM)",
+                                header={"doc_type": "use-cases", "title": "HR Agent", "primary_audience": "Sales", "tags": [], "last_updated": "2026-11-24"})
+    assert result["object_name"] == "sources/human-resource-management-hrm/hr.md"
+    assert result["metadata"]["industry"] == "Human Resource Management (HRM)"
+
+
+@pytest.mark.parametrize("typed, expected", [
+    ("human resource management (hrm)", "Human Resource Management (HRM)"), ("Aviation", "Aviation"), ("  travel   and  tourism ", "Travel And Tourism"),
+    ("EdTech", "EdTech"),
+])
+def test_how_a_new_industry_is_written(typed, expected):
+    assert web_sources.display_label(typed) == expected
+
+
+def test_a_second_file_for_an_industry_is_tagged_like_the_first_even_before_anything_was_ingested():
+    """The folder was made from the panel and nothing has been ingested yet, so no inventory knows its label: its own file does."""
+    first = (b"---\nindustry: Human Resource Management (HRM)\ndoc_type: use-cases\ntitle: One\nprimary_audience: Sales\ntags: []\n"
+             b"last_updated: '2026-11-18'\n---\n\n## A\nText.\n")
+    storage = MemStorage({"sources/human-resource-management-hrm/one.md": first})
+    folder, label = web_sources.folder_and_label(storage, "human-resource-management-hrm")        # what the dropdown sends for an existing folder
+    assert (folder, label) == ("human-resource-management-hrm", "Human Resource Management (HRM)")
+    out = web_sources.upload(storage, "two.md", HRM_FILE, "human-resource-management-hrm",
+                             header={"doc_type": "use-cases", "title": "Two", "primary_audience": "Sales", "tags": [], "last_updated": "2026-11-24"})
+    assert out["metadata"]["industry"] == "Human Resource Management (HRM)"
+    assert b"industry: Human Resource Management (HRM)" in storage.objects["sources/human-resource-management-hrm/two.md"]
+
+
+def test_an_existing_industry_still_uses_the_ingested_inventory_label():
+    storage = MemStorage({"sources/bfsi/a.md": b"x"})
+    storage.objects["ingestion/baseline/source_inventory.json"] = json.dumps(
+        [{"object_name": "sources/bfsi/a.md", "status": "VALID", "industry": "BFSI"}]).encode()
+    assert web_sources.folder_and_label(storage, "bfsi") == ("bfsi", "BFSI")
+
+
+def test_suggested_tags_are_the_industry_the_type_and_the_words_the_headings_repeat():
+    body = "# Retail Demand\n\n## Demand forecasting\nx\n\n## Forecasting accuracy\nx\n\n## Store replenishment\nx\n"
+    tags = web_sources.suggest_tags(body, "Retail & E-commerce", "use-cases")
+    assert tags[:2] == ["retail-e-commerce", "use-cases"] and "forecasting" in tags and "demand" in tags
+    assert len(tags) <= 6 and len(set(tags)) == len(tags)
+    assert web_sources.suggest_tags("no headings here", "", "") == []
+
+
+def test_the_confirmation_form_arrives_with_tags_already_suggested():
+    out = None
+    try:
+        web_sources.upload(MemStorage({"sources/retail/a.md": b"x"}), "demand.md", BARE, "retail")
+    except web_sources.SourceError as exc:
+        out = exc
+    assert out is not None and out.needs_header
+    assert out.suggested["tags"] == ["retail", "use-cases", "airline", "dynamic", "forecasting", "pricing"]
+
+
+# ── a failed run says WHY it failed ──────────────────────────────────────────────────────────────────────────────────────────
+
+def test_a_failed_run_names_the_step_that_failed_not_the_first_note():
+    """Run 1 (18 Nov) stopped in the index step, but the panel showed the first-ingestion note as if that were the cause."""
+    report = {"steps": [{"name": "phase3_db_write", "exit_code": 0, "note": ""},
+                        {"name": "phase4_index", "exit_code": 1, "note": "Reconciliation mismatch: PostgreSQL has 321 chunks, Qdrant has 1535 points"}],
+              "notes": ["There is no earlier ingested state to compare with, so everything counts as new.",
+                        "Phase 4 failed (0 point(s) failed). The baseline was not moved. See phase4_index.log."]}
+    lines = web_jobs.failure_reason(report).splitlines()
+    assert lines[0] == "Building the search index stopped: Reconciliation mismatch: PostgreSQL has 321 chunks, Qdrant has 1535 points"
+    assert lines[-1].startswith("There is no earlier ingested state")          # background, last
+    assert web_jobs.failure_reason({"steps": [], "notes": []}, "boom\nlast line") == "boom\nlast line"
+

@@ -98,6 +98,28 @@ def wants_related_use_cases(text: str) -> bool:
     return bool(_WANTS_RELATED_RE.search(text or ""))
 
 
+# With a file attached, ANY ask for "a use case" / "use cases" means what the library has for this customer: "can i get a use case for this",
+# "is there a use case", "do you have use cases for them", "any use cases?", "what use cases fit this". (The detectors above know only a few
+# verbs; "can i get a use case for the campus guide" matched none, so a use case was written from the file alone, as if Econz had one.)
+# An ask to pull the use cases OUT of the file ("which use cases does this document mention", "list the use cases in it") is not one.
+_USE_CASE_WORD_RE = re.compile(r"\buse[- ]?cases?\b", re.I)
+_ABOUT_THE_FILE_RE = re.compile(
+    r"\b(?:in|from|within|inside)\s+(?:this|the|that|my|your|attached|these|those)\b[^.?!]{0,25}"
+    r"\b(?:document|documents|doc|file|files|pdf|brief|deck|ppt|presentation|attachment|material|guide|paper|report|proposal|rfp|text)\b"
+    r"|\b(?:does|do|did|is|are)\s+(?:this|the|that|these|those)\b[^.?!]{0,25}\b(?:document|file|pdf|brief|deck|guide|paper|report|proposal|attachment|material)\b"
+    r"[^.?!]{0,25}\b(?:mention|describe|list|outline|contain|cover|include|say|talk|discuss)"
+    r"|\b(?:mention|mentions|mentioned|describe|describes|described|list|lists|listed|outline|outlines|outlined|extract|identify)\b[^.?!]{0,30}\buse[- ]?cases?\b"
+    r"|\buse[- ]?cases?\b[^.?!]{0,30}\b(?:it|this|that|the (?:document|file|pdf|brief|deck|guide))\s+(?:mention|mentions|describe|describes|list|lists|outline|outlines|contain|contains|cover|covers)",
+    re.I,
+)
+
+
+def asks_for_use_case_from_material(text: str) -> bool:
+    """Whether a message that comes with an attached file asks for a use case (to be found in the library), not for the file's own contents."""
+    text = text or ""
+    return bool(_USE_CASE_WORD_RE.search(text)) and not _ABOUT_THE_FILE_RE.search(text)
+
+
 def needs_scope_check(plan, retrieval_mode: str, knowledge_type: str, query: str = "") -> bool:
     """Requests that would be composed from the library need the check (plain lookups are unaffected)."""
     if not cfg.SCOPE_GATE:

@@ -1,7 +1,8 @@
-import test from 'node:test';
+﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  checkLocalFile, describeRun, elapsed, fidelityHeadline, fileKind, finishedToast, headerFormFrom, headerGaps,
+  checkLocalFile, describeRun, elapsed, failureLine, fidelityHeadline, fileKind, finishedToast, headerChips, headerFormFrom, headerGaps,
+  ingestionBadge, liveLabel, pipelineStatus, storedSummary,
 } from '../src/lib/ingestion.js';
 
 test('a Markdown file or a PDF can be added; anything else cannot', () => {
@@ -71,3 +72,53 @@ test('the header form is filled from the suggestion and reports what is still em
   assert.deepEqual(headerGaps({ ...form, doc_type: 'use-cases' }, ['doc_type', 'title']), []);
   assert.deepEqual(headerFormFrom(), { title: '', doc_type: '', primary_audience: '', tags: '', last_updated: '' });
 });
+
+test('a failed run shows the real reason, not the background note about a first ingestion', () => {
+  const stored = { status: 'failed', error: 'There is no earlier ingested state to compare with, so everything counts as new.\nPhase 4 failed (0 point(s) failed). The baseline was not moved.' };
+  assert.equal(failureLine(stored), 'Phase 4 failed (0 point(s) failed). The baseline was not moved.');       // a run stored before the server put the reason first
+  const fresh = { status: 'failed', error: 'Building the search index stopped: Reconciliation mismatch\nThere is no earlier ingested state to compare with.' };
+  assert.equal(describeRun(fresh), 'Ingestion stopped: Building the search index stopped: Reconciliation mismatch');
+  assert.equal(failureLine({ error: 'There is no earlier ingested state to compare with.' }), 'There is no earlier ingested state to compare with.');   // only that: better than nothing
+  assert.equal(failureLine({ result: 'STOPPED' }), 'STOPPED');
+  assert.equal(failureLine(null), 'it failed');
+});
+
+test('the status strip says what is happening, then what is waiting, then what failed, otherwise that nothing is', () => {
+  const now = Date.parse('2026-11-24T10:05:00Z');
+  const running = pipelineStatus({ running: { started_at: '2026-11-24T10:03:00Z' }, runs: [] }, now);
+  assert.deepEqual([running.tone, running.label], ['busy', 'Ingesting']);
+  assert.match(running.detail, /2 min 00 s/);
+  const ready = pipelineStatus({ candidate: { status: 'succeeded', mode: 'apply', summary: { files: { new: ['a'] }, chunks: { new: 10 } } }, runs: [] }, now);
+  assert.deepEqual([ready.tone, ready.label], ['ready', 'Ready to make live']);
+  assert.match(ready.detail, /1 new file, 10 new chunks/);
+  const bad = pipelineStatus({ runs: [{ status: 'failed', error: 'Building the search index stopped: x' }] }, now);
+  assert.deepEqual([bad.tone, bad.detail], ['bad', 'Building the search index stopped: x']);
+  assert.equal(pipelineStatus({ runs: [{ status: 'succeeded' }] }, now).tone, 'idle');
+  assert.equal(pipelineStatus(null, now).tone, 'idle');
+  assert.equal(pipelineStatus({ running: { started_at: '2026-11-24T10:03:00Z' }, candidate: {}, runs: [{ status: 'failed' }] }, now).tone, 'busy');   // running wins
+});
+
+test('what is stored in the bucket is shown with its path, its tag and what the server did', () => {
+  const s = storedSummary({ object_name: 'sources/human-resource-management-hrm/hr.md', metadata: { industry: 'Human Resource Management (HRM)' }, header_added: ['title', 'tags'], replaced: true });
+  assert.deepEqual(s, { path: 'sources/human-resource-management-hrm/hr.md', industry: 'Human Resource Management (HRM)', note: 'replaced the earlier copy, header added (2 fields)' });
+  assert.deepEqual(storedSummary({ object_name: 'sources/bfsi/a.md', header_added: ['title'], original_stored: 'originals/bfsi/a.pdf' }).note, 'header added (1 field), original PDF kept');
+  assert.deepEqual(storedSummary({}), { path: '', industry: '', note: '' });
+});
+
+test('the live index and the suggested header are described in a few words', () => {
+  assert.equal(liveLabel({ source: 'image', points: 1525 }), 'Built-in index (1,525 points)');
+  assert.equal(liveLabel({ source: 'candidate', run_id: '20261124_101846', points: 1535 }), 'Ingested run 20261124_101846 (1,535 points)');
+  assert.equal(liveLabel(null), 'Built-in index');
+  const chips = headerChips({ title: 'HR Agent', doc_type: 'use-cases', primary_audience: 'Sales', tags: 'hr, recruiting' }, 'Human Resource Management (HRM)');
+  assert.deepEqual(chips.map(([k]) => k), ['Industry', 'Type', 'Title', 'Audience', 'Tags']);
+  assert.deepEqual(headerChips({ title: '', doc_type: '', tags: '  ' }, ''), []);
+});
+
+test('the ingestion row pill says running, then ready to go live, then how many finished, otherwise nothing', () => {
+  assert.deepEqual(ingestionBadge({ running: true, candidate_ready: true, unseen: 3 }), { text: 'Running', label: 'An ingestion is running' });
+  assert.equal(ingestionBadge({ candidate_ready: true, unseen: 3 }).text, 'Ready to go live');
+  assert.equal(ingestionBadge({ unseen: 3 }).text, '3 finished');
+  assert.equal(ingestionBadge({ unseen: 0 }), null);
+  assert.equal(ingestionBadge(null), null);
+});
+

@@ -33,6 +33,7 @@ const PATHS = {
   thumbdown: <><path d="M7 13V4H4v9zM7 13l4 8a2 2 0 0 0 2-2v-4h5.5a2 2 0 0 0 2-2.3l-1.2-6A2 2 0 0 0 17.3 4H7" /></>,
   chevron: <><path d="m6 9 6 6 6-6" /></>,
   chevronright: <><path d="m9 6 6 6-6 6" /></>,
+  chevronleft: <><path d="m15 6-6 6 6 6" /></>,
   external: <><path d="M14 4h6v6M20 4 10 14M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></>,
   layers: <><path d="m12 3 9 5-9 5-9-5zM3 13l9 5 9-5M3 17.5l9 5 9-5" /></>,
   panel: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M15 4v16" /></>,
@@ -47,6 +48,9 @@ const PATHS = {
   image: <><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="9" cy="10" r="1.6" /><path d="m21 16-5-5-8 9" /></>,
   screen: <><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4M9 10l2 2 4-4" /></>,
   inbox: <><path d="M4 13l2-8h12l2 8M4 13v6h16v-6M4 13h5a3 3 0 0 0 6 0h5" /></>,
+  filter: <><path d="M4 5h16l-6 8v5l-4 2v-7z" /></>,
+  upload: <><path d="M7 18a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 9.5 4.3 4.3 0 0 1 17.5 18M12 12v8m0-8-3 3m3-3 3 3" /></>,
+  arrowright: <><path d="M5 12h14m-5-5 5 5-5 5" /></>,
 };
 
 export function Icon({ name, size, className = '', title }) {

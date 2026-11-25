@@ -33,7 +33,7 @@ Phase 2 chunk_manifest.json (297 chunks, 48 documents)
 
 - **Execution Status**: `SUCCESS`
 - **Validation Result**: `PASSED (0 Errors)`
-- **Input Manifest**: `C:\Users\GCPINT~1\AppData\Local\Temp\claude\1e7a851d22533eda\bfa53bab-764b-47a7-be46-9b48a65106d0\scratchpad\e2e_fix\runs\20261118_121353\chunk_manifest.json`
+- **Input Manifest**: `C:\Users\GCP Intern 1\RAG-LLM\artifacts\ingestion\runs\20261124_102908\chunk_manifest.json`
 
 ---
 

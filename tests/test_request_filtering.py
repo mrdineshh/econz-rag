@@ -130,3 +130,40 @@ def test_the_store_itself_ignores_replies_tests_and_questions_back(server_module
     assert request_store.list_requests("all")["requests"] == []
     request_store.record_request("u1", "e@x.net", "N", LEGAL, "declined")
     assert [r["request"] for r in request_store.list_requests("all")["requests"]] == [LEGAL]
+
+
+# ── a request to MAKE something from an earlier answer names nothing the library lacks ─────────────────────────────────────
+
+@pytest.mark.parametrize("message", [
+    "create sales pitch for 3rd topic", "make a presentation on the second one", "draft an email about that",
+    "Can you prepare a pitch for the previous topic", "write a one-pager for this",
+])
+def test_a_request_to_make_something_from_an_earlier_answer_is_not_a_use_case_request(message):
+    assert topic_for(message) == ""
+
+
+@pytest.mark.parametrize("message", [
+    "Create a presentation on underwater basket weaving", "make a sales pitch for a university digital campus programme",
+    "Create a use case to cut emergency department waiting times",
+])
+def test_a_request_to_make_something_about_a_real_subject_is_still_a_request(message):
+    assert topic_for(message) == " ".join(message.split())
+
+
+# ── a general question is never "someone wants a use case the library lacks" ───────────────────────────────────────────────
+
+@pytest.mark.parametrize("message", [
+    "What use cases does Econz have, by industry?", "give me some use cases", "what use cases do you have", "show me all use cases by industry",
+    "what can Econz do", "list the use cases", "show me the healthcare use cases", "tell me about the retail use cases",
+])
+def test_a_general_or_library_industry_question_is_not_a_missing_use_case(message):
+    """Seen live: the welcome card 'What use cases does Econz have, by industry?' was refused once by the guard and landed in the inbox."""
+    assert topic_for(message) == ""
+
+
+@pytest.mark.parametrize("message", [
+    "Show me use cases for aviation", "Is there a use case for tracking tea leaf weights", "use cases for hotel housekeeping",
+    "Create a use case to cut emergency department waiting times at a hospital",
+])
+def test_a_request_for_something_specific_is_still_reported(message):
+    assert topic_for(message) == " ".join(message.split())

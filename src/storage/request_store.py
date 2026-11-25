@@ -51,6 +51,59 @@ your their give show want wants need needs wanted looking look find use case cas
 can could would should will have has had get make create do does""".split())
 
 
+# "create sales pitch for 3rd topic", "make a deck on the second one", "draft an email about that": a request to MAKE something from an
+# earlier answer. It names nothing the library lacks, so there is nothing for the administrator to add.
+_MAKE_RE = re.compile(r"^\s*(?:please\s+|can you\s+|could you\s+)?(make|create|generate|build|draft|prepare|write|produce)\b", re.I)
+_DELIVERABLE_WORDS = frozenset("""pitch pitches sales deck decks presentation presentations ppt slides slide email emails mail document documents doc
+one pager onepager report proposal outreach script summary brief topic topics point points section sections item items first second third fourth
+fifth sixth seventh eighth ninth tenth previous above last earlier same another other next""".split())
+_MAKE_VERBS = frozenset("make create generate build draft prepare write produce please".split())
+_ORDINAL_RE = re.compile(r"\b\d+(st|nd|rd|th)\b", re.I)
+
+
+def is_make_from_earlier_answer(text: str) -> bool:
+    """A request to make a pitch / email / deck / document that names no subject of its own (only 'the 3rd topic', 'this', 'the second one')."""
+    if not _MAKE_RE.match(text or ""):
+        return False
+    words = [_stem(w) for w in re.findall(r"[a-z0-9]+", _ORDINAL_RE.sub(" ", text.lower())) if w not in _STOPWORDS and len(w) > 1]
+    ignored = {_stem(d) for d in _DELIVERABLE_WORDS | _MAKE_VERBS}
+    left = [w for w in words if w not in ignored]
+    return len(left) == 0
+
+
+# Words that show someone wants a use case / solution / capability built (rather than a fact, a price, small talk or an off-topic question).
+_USE_CASE_ASK_RE = re.compile(
+    r"\buse[- ]?cases?\b|\bsolutions?\b|\bcapabilit(?:y|ies)\b|\bautomat\w*|\bagents?\b|\bchat-?bots?\b|\bassistants?\b|\bplatforms?\b|\bworkflows?\b|"
+    r"\b(?:ai|genai|ml)\s+(?:for|to|in)\b|\b(?:help|helps|helping)\s+(?:us|with|me)\b|\b(?:improve|reduce|predict|monitor|detect|optimi[sz]e|streamline|digiti[sz]e|"
+    r"cut|speed up|forecast)\w*\b",
+    re.I,
+)
+
+
+def looks_like_use_case_request(text: str) -> bool:
+    """Whether the words ask for a use case, solution or capability (the only thing the administrator can add to the library)."""
+    return bool(_USE_CASE_ASK_RE.search(text or ""))
+
+
+# Words that make a question GENERAL ("what use cases does Econz have, by industry?", "give me some use cases", "show me all use cases"):
+# it names no particular thing, so a refusal of it is not someone wanting a use case that is missing. The industries the library
+# already holds are in the same list: "use cases for healthcare" that was refused is a fault in the answer, not a gap in the library.
+_GENERAL_WORDS = frozenset("""me my i us the a an and or of for to in on at by with from as is are be was were it its this that these those there here
+please just also so if then than into over under out up down not no yes ok okay now
+what which who how why does do did can could would will you your we our their they econz use case cases usecase usecases
+solution solutions capability capabilities available have has had any all every each some few many more other another various different
+types type kinds kind sort list show give tell share provide offer offers offered by industry industries sector sectors domain domains library
+knowledge base catalogue catalog portfolio overview examples example ideas idea help helps get see know find explore browse about let
+healthcare health manufacturing retail ecommerce bfsi nbfc fintech pharma pharmaceuticals life sciences it ites digital native cloud ai genai
+workspace google""".split())
+
+
+def names_something_specific(text: str) -> bool:
+    """Whether the request names a particular subject (after general words and the library's own industries are set aside)."""
+    words = [w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(w) > 1 and w not in _GENERAL_WORDS]
+    return len(words) >= 1
+
+
 class RequestError(ValueError):
     """The change cannot be made; the message is safe to show."""
 
@@ -129,13 +182,18 @@ def topic_for(message: str, resolved: str = "", follow_up: bool = False) -> str:
     if not text or _NOT_A_TOPIC_RE.match(text) or _TEST_MESSAGE_RE.match(text):
         return ""
     resolved = " ".join((resolved or "").split())
+    if is_make_from_earlier_answer(text):
+        return ""                      # "create sales pitch for 3rd topic": not a use case anyone is missing
     if follow_up and resolved and not _TEST_MESSAGE_RE.match(resolved):
         text = resolved
     if len(text) > 400:
         marker = "... [pasted material]"
         return text[:MAX_TOPIC_CHARS - len(marker)].rstrip() + marker
     text = text[:MAX_TOPIC_CHARS]
-    return text if len(_content_words(text)) >= 2 else ""
+    if not names_something_specific(text):
+        return ""                      # a general question ("what use cases does Econz have, by industry?") is not a missing use case
+    # (a one-word subject is enough when the words clearly ask for a use case: "show me use cases for aviation")
+    return text if (len(_content_words(text)) >= 2 or looks_like_use_case_request(text)) else ""
 
 
 def _ensure_tables(conn: Any) -> None:
@@ -386,6 +444,31 @@ def list_requests(status: str = "open", limit: int = 100) -> Dict[str, Any]:
         return {"requests": out, "counts": counts}
     finally:
         conn.close()
+
+
+def my_requests(user_id: str, limit: int = 20) -> List[Dict[str, Any]]:
+    """
+    The person's OWN requests, newest first, with what the team did about each one: waiting, or handled with the note the administrator left.
+    Never includes anyone else's request, the administrator's address, or any material text. Empty when the table cannot be read.
+    """
+    try:
+        conn = get_db_connection()
+        try:
+            _ensure_tables(conn)
+            p = _ph(conn)
+            cur = conn.cursor()
+            cur.execute(
+                f"SELECT id, request, status, admin_note, created_at, last_asked_at, handled_at FROM use_case_requests "
+                f"WHERE user_id = {p} ORDER BY COALESCE(handled_at, last_asked_at) DESC, id DESC LIMIT {max(1, min(int(limit), 50))}", (user_id,))
+            return [{
+                "id": int(r["id"]), "request": r["request"], "status": r["status"],
+                "note": (r["admin_note"] or "") if r["status"] == "handled" else "",
+                "asked_at": _text(r["last_asked_at"] or r["created_at"]), "handled_at": _text(r["handled_at"]),
+            } for r in _rows(cur)]
+        finally:
+            conn.close()
+    except Exception:
+        return []
 
 
 def open_count() -> int:
