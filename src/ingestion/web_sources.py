@@ -24,6 +24,25 @@ from typing import Any, Dict, List, Optional
 SOURCES_PREFIX = "sources"
 MAX_BYTES = 1_000_000
 FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ \-]{0,118}$")        # a plain file name: no folders, no leading dot
+
+
+def sanitize_filename(filename: str) -> str:
+    """
+    Normalize a plain filename so characters like parentheses, '&', or commas become underscores instead of rejecting the upload.
+    Path separators ('/', '\\'), '..' and leading dots are NOT stripped here so callers still reject path-traversal attempts.
+    """
+    raw = (filename or "").strip()
+    if not raw or "/" in raw or "\\" in raw or ".." in raw or raw.startswith("."):
+        return ""
+    stem, dot, ext = raw.rpartition(".")
+    if not dot:
+        stem, ext = raw, ""
+    clean_stem = re.sub(r"[^A-Za-z0-9._ \-]+", "_", stem)
+    clean_stem = re.sub(r"[ _]*_[ _]*", "_", clean_stem).strip(" ._-") or "document"
+    clean_ext = re.sub(r"[^A-Za-z0-9]+", "", ext).lower()
+    suffix = f".{clean_ext}" if clean_ext else ""
+    max_stem = max(1, 119 - len(suffix))
+    return f"{clean_stem[:max_stem].rstrip(' ._-') or 'document'}{suffix}"
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_\-]{1,40}$")          # existing folders use '_' (ai_genai) or '-' (digital-native); new ones get '-'
 REQUIRED = ("industry", "doc_type", "title", "primary_audience", "tags", "last_updated")
 
@@ -221,7 +240,7 @@ def validate(filename: str, data: bytes, industry: str, known_industries: Option
     unless `header` (what the admin confirmed) fills every missing field.
     """
     errors: List[str] = []
-    name = (filename or "").strip()
+    name = sanitize_filename(filename)
     known = known_industries or []
     folder = resolve_folder(industry, known)
 

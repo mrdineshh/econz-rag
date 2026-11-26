@@ -62,11 +62,20 @@ CANONICAL_KB_INDUSTRIES: List[str] = [
     "Google Workspace",
     # Additional indexed industries (ai_genai, fintech, cross_industry)
     "AI & GenAI",
+    "Gemini Enterprise",
+    "Human Resource Management Hrm",
     "Fintech",
     "Cross Industry",
 ]
 
 _INDUSTRY_ALIASES: Dict[str, List[str]] = {
+    "Gemini Enterprise": [
+        "gemini enterprise", "gemini enterprise adoption guide",
+    ],
+    "Human Resource Management Hrm": [
+        "human resource management", "human resources", "hrm", "hr recruitment",
+        "recruitment agent", "talent acquisition",
+    ],
     "BFSI": [
         "bfsi", "bank", "banking", "financial services", "finance", "payment",
         "payments", "neobank", "digital bank", "remittance", "treasury", "capital market",

@@ -130,6 +130,14 @@ def test_files_that_can_never_be_stored_are_refused_with_a_reason(name, data, wh
     assert why in " ".join(caught.value.errors) and not caught.value.needs_header
 
 
+def test_special_characters_in_filename_are_sanitized_instead_of_rejected():
+    storage = MemStorage()
+    done = web_sources.upload(storage, "Econz (2024) & Sales, v2.md", FULL, "bfsi")
+    assert done["object_name"] == "sources/bfsi/Econz_2024_Sales_v2.md"
+    assert web_sources.sanitize_filename("Econz Gemini Enterprise Adoption Guide (v3).pdf") == "Econz Gemini Enterprise Adoption Guide_v3.pdf"
+    assert web_sources.sanitize_filename("../evil.pdf") == ""
+
+
 def test_nothing_is_overwritten_unless_the_admin_says_replace_and_a_race_is_caught():
     storage = MemStorage({"sources/bfsi/fraud_cases.md": b"old"})
     with pytest.raises(web_sources.SourceError) as caught:

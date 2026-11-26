@@ -787,6 +787,8 @@ For DELIVERABLE_FOLLOWUP: standalone_query = the resolved PRIOR RETRIEVAL TOPIC 
 - Cloud: Google Cloud, GCP, cloud migration, DevOps, Kubernetes, serverless
 - Google Workspace: GWS, G Suite, Gmail, Drive, Meet, collaboration
 - AI & GenAI: AI, ML, GenAI, LLM, machine learning, Vertex AI, Gemini
+- Gemini Enterprise: Gemini Enterprise, Gemini Enterprise Adoption Guide, Model Armor, Feature Management
+- Human Resource Management Hrm: HR, HRM, human resources, recruitment, hiring, talent acquisition
 - Fintech: financial technology, insurtech, wealthtech, open banking, digital payments
 - Cross Industry: horizontal, multi-industry, industry agnostic
 

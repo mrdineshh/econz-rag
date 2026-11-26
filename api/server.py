@@ -1011,8 +1011,8 @@ def admin_ingestion_upload(req: SourceUploadIn, admin: str = Depends(admin_uid))
         # The PDF this document was converted from is kept beside it for reference, OUTSIDE sources/ (so the pipeline never scans it).
         try:
             pdf = base64.b64decode(req.original_pdf_b64, validate=True)
-            pdf_name = req.original_pdf_name.strip()
-            if pdf[:5] == b"%PDF-" and len(pdf) <= 10_000_000 and web_sources.FILENAME_RE.match(pdf_name) and ".." not in pdf_name:
+            pdf_name = web_sources.sanitize_filename(req.original_pdf_name)
+            if pdf[:5] == b"%PDF-" and len(pdf) <= 10_000_000 and pdf_name and web_sources.FILENAME_RE.match(pdf_name) and ".." not in pdf_name:
                 key = f"originals/{result['folder']}/{pdf_name}"
                 _ingestion_state().storage.write(key, pdf, "application/pdf")
                 result["original_stored"] = key
@@ -1036,8 +1036,8 @@ def admin_ingestion_pdf_convert(req: PdfConvertIn, admin: str = Depends(admin_ui
     """
     from src.ingestion import pdf_to_markdown as p2m
     from src.ingestion import web_sources
-    name = req.filename.strip()
-    if not web_sources.FILENAME_RE.match(name) or ".." in name or not name.lower().endswith(".pdf"):
+    name = web_sources.sanitize_filename(req.filename)
+    if not name or not web_sources.FILENAME_RE.match(name) or ".." in name or not name.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="The file name must be a plain name ending in .pdf.")
     try:
         data = base64.b64decode(req.pdf_b64, validate=True)

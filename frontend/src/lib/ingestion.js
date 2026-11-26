@@ -14,6 +14,11 @@ export function fileKind(name = '') {
   return '';
 }
 
+// Mirrors the server-side FILENAME_RE in src/ingestion/web_sources.py:
+//   ^[A-Za-z0-9][A-Za-z0-9._ \-]{0,118}$
+// A plain file name: letters, digits, spaces, dots, dashes and underscores only. No folders, no special chars.
+const FILENAME_RE = /^[A-Za-z0-9][A-Za-z0-9._ \-]{0,118}$/;
+
 /**
  * '' when the file can be sent, otherwise why not (the server checks again; this only saves a round trip).
  * A Markdown file is stored as it is; a PDF is first converted to a Markdown draft that the administrator reviews.
@@ -27,6 +32,9 @@ export function checkLocalFile({ name = '', size = 0 } = {}) {
   if (!size) return 'The file is empty.';
   const limit = kind === 'pdf' ? MAX_PDF_BYTES : MAX_SOURCE_BYTES;
   if (size > limit) return `The file is ${(size / 1e6).toFixed(1)} MB; the limit is ${limit / 1e6} MB.`;
+  if (!name || name.includes('/') || name.includes('\\') || name.includes('..') || name.startsWith('.')) {
+    return 'The file name must be a plain name with no folders.';
+  }
   return '';
 }
 

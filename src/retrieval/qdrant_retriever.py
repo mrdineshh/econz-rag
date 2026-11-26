@@ -23,6 +23,14 @@ from src.ingestion.qdrant_indexer import get_embedding_config, get_qdrant_client
 
 INDUSTRY_SYNONYMS: Dict[str, List[str]] = {
     "AI & GenAI": ["AI & GenAI", "ai_genai", "ai", "genai"],
+    "Gemini Enterprise": ["Gemini Enterprise", "gemini-enterprise", "gemini_enterprise"],
+    "Human Resource Management Hrm": [
+        "Human Resource Management Hrm",
+        "Human Resource Management (HRM)",
+        "human-resource-management-hrm",
+        "HRM",
+        "hrm",
+    ],
     "Cloud": ["Cloud", "cloud"],
     "Google Workspace": ["Google Workspace", "google_workspace", "workspace"],
     "Fintech": ["Fintech", "fintech", "BFSI", "bfsi"],

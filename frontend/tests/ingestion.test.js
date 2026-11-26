@@ -1,4 +1,4 @@
-﻿import test from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   checkLocalFile, describeRun, elapsed, failureLine, fidelityHeadline, fileKind, finishedToast, headerChips, headerFormFrom, headerGaps,
@@ -15,6 +15,19 @@ test('a Markdown file or a PDF can be added; anything else cannot', () => {
   assert.match(checkLocalFile({ name: 'a.md', size: 2_000_000 }), /2\.0 MB.*limit is 1 MB/);   // Markdown stays at 1 MB
   assert.equal(checkLocalFile({ name: 'a.pdf', size: 9_000_000 }), '');
   assert.match(checkLocalFile({ name: 'a.pdf', size: 12_000_000 }), /12\.0 MB.*limit is 10 MB/);
+});
+
+test('filenames with special characters are allowed and only path-traversal / hidden names are rejected', () => {
+  // Normal filenames with parentheses, ampersands, commas, etc. are sanitized on the server.
+  assert.equal(checkLocalFile({ name: 'Econz (2024).pdf', size: 14_000 }), '');
+  assert.equal(checkLocalFile({ name: 'Sales & Marketing.pdf', size: 14_000 }), '');
+  assert.equal(checkLocalFile({ name: 'Report, Final.pdf', size: 14_000 }), '');
+  assert.equal(checkLocalFile({ name: 'file@v2.pdf', size: 14_000 }), '');
+  assert.equal(checkLocalFile({ name: 'Econz 2024.pdf', size: 14_000 }), '');
+  // Folder paths and hidden files are still rejected.
+  assert.match(checkLocalFile({ name: '../secret.pdf', size: 14_000 }), /plain name/);
+  assert.match(checkLocalFile({ name: 'folder/secret.pdf', size: 14_000 }), /plain name/);
+  assert.match(checkLocalFile({ name: '.hidden.pdf', size: 14_000 }), /plain name/);
 });
 
 test('the kind of a file is read from its name', () => {
