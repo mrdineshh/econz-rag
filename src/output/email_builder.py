@@ -162,7 +162,7 @@ def build_eml(
     msg["From"]    = f"{rep_name} <{rep_email}>"
     msg["To"]      = to_email or ""
     msg["Date"]    = datetime.now().strftime("%a, %d %b %Y %H:%M:%S +0000")
-    msg["X-Generator"] = "EconzRAGBot/1.0"
+    msg["X-Generator"] = "RepositoryAI/1.0"
 
     msg.attach(MIMEText(plain_body, "plain", "utf-8"))
     msg.attach(MIMEText(html_body,  "html",  "utf-8"))

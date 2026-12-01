@@ -1,4 +1,4 @@
-﻿"""
+"""
 src/retrieval/retrieval_pipeline.py
 
 Phase 5: Deterministic Retrieval Pipeline
@@ -8,6 +8,7 @@ Query → Query Embedding → Qdrant Search + Filters → Deduplication → Post
 """
 
 from dataclasses import asdict, dataclass, field
+import os
 import time
 from typing import Any, Callable, Dict, List, Optional
 
@@ -21,12 +22,39 @@ from src.retrieval.reranker import BaseReranker, PassThroughReranker, default_re
 from src.utils.db import get_db_connection
 
 
+def _not_yet_published(conn: Any, chunk_ids: List[str], client: Optional[Any], collection: Optional[str]) -> set:
+    """
+    Keyword search reads the database, which is written before a result is published. A chunk of the ingestion pipeline (the `chunks`
+    table) that the live index does not hold is therefore not published and must not be answered from. Older content kept only in
+    other tables is left as it was. On any problem nothing is held back.
+    """
+    if not chunk_ids or client is None:
+        return set()
+    try:
+        from src.ingestion.postgres_persistence import _adapt_sql, _is_sqlite_conn
+        from src.ingestion.qdrant_indexer import chunk_id_to_point_id
+        marks = ", ".join(["%s"] * len(chunk_ids))
+        cur = conn.cursor()
+        cur.execute(_adapt_sql(f"SELECT chunk_id FROM chunks WHERE chunk_id IN ({marks})", _is_sqlite_conn(conn)), tuple(chunk_ids))
+        managed = {row[0] for row in cur.fetchall()}
+        if not managed:
+            return set()
+        name = collection or os.environ.get("QDRANT_COLLECTION_NAME", "econz_chunks")
+        found = client.retrieve(name, ids=[chunk_id_to_point_id(c) for c in managed], with_payload=["chunk_id"], with_vectors=False)
+        return managed - {(p.payload or {}).get("chunk_id") for p in found}
+    except Exception as exc:
+        print(f"[retrieval] published check skipped ({type(exc).__name__}: {exc})")
+        return set()
+
+
 def _fuse_with_keywords(
     conn: Any,
     query: str,
     candidates: List[Dict[str, Any]],
     eff_filters: Optional[Dict[str, Any]],
     top_k: int,
+    qdrant_client: Optional[Any] = None,
+    collection_name: Optional[str] = None,
 ) -> Dict[str, float]:
     """
     Add keyword-search hits to the vector candidates (in place) and return a fused score per chunk id.
@@ -39,7 +67,6 @@ def _fuse_with_keywords(
         industry = (eff_filters or {}).get("industry")
         synonyms = INDUSTRY_SYNONYMS.get(industry, [str(industry)]) if industry else None
         doc_type = (eff_filters or {}).get("doc_type")
-        import os
         lex_depth = int(os.environ.get("LEX_DEPTH", "30"))
         lex = lexical_search(conn, query, top_k=lex_depth, industry_synonyms=synonyms, doc_type=doc_type)
         if not lex:
@@ -49,8 +76,9 @@ def _fuse_with_keywords(
         fused = reciprocal_rank_fusion([dense_ranked, lex_ranked], weights=[1.0, float(os.environ.get("LEX_WEIGHT", "0.3"))])
         known = {c["chunk_id"] for c in candidates}
         floor = min((float(c.get("qdrant_score", 0.0)) for c in candidates), default=0.0)
+        unpublished = _not_yet_published(conn, [c for c in lex_ranked if c not in known], qdrant_client, collection_name)
         for cid in lex_ranked:
-            if cid not in known:
+            if cid not in known and cid not in unpublished:
                 # found by keywords only: carry the weakest vector score so score thresholds treat it like the tail
                 candidates.append({"chunk_id": cid, "qdrant_score": floor, "point_id": None})
         return fused
@@ -219,7 +247,7 @@ def retrieve_evidence(
                 client=qdrant_client,
             )
             if use_hybrid:
-                fusion = _fuse_with_keywords(conn, query, candidates, eff_filters, top_k)
+                fusion = _fuse_with_keywords(conn, query, candidates, eff_filters, top_k, qdrant_client, collection_name)
 
         t_retrieval = (time.perf_counter() - t0) * 1000.0
         candidate_count = len(candidates)
@@ -487,7 +515,7 @@ def retrieve_evidence_multi_query(
         multi_fusion: Dict[str, float] = {}
         if use_hybrid and merged_candidates:
             _cands = list(merged_candidates.values())
-            multi_fusion = _fuse_with_keywords(conn, queries[0], _cands, eff_filters, top_k)
+            multi_fusion = _fuse_with_keywords(conn, queries[0], _cands, eff_filters, top_k, qdrant_client, collection_name)
             for _c in _cands:
                 merged_candidates.setdefault(_c["chunk_id"], _c)
 

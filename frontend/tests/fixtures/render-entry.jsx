@@ -7,12 +7,15 @@ import { RevisableDeliverable } from '../../src/components/cards/RevisableDelive
 import { TopBar } from '../../src/components/TopBar.jsx';
 import { Composer } from '../../src/components/Composer.jsx';
 import { isSubmitKey } from '../../src/lib/keys.js';
+import { BugReport } from '../../src/components/BugReport.jsx';
 import { Sidebar } from '../../src/components/Sidebar.jsx';
-import { ProfilePanel } from '../../src/components/ProfilePanel.jsx';
+import { ProfilePage } from '../../src/components/ProfilePage.jsx';
+import { UserMenu } from '../../src/components/UserMenu.jsx';
+import { ConsoleTabs } from '../../src/components/ConsoleTabs.jsx';
+import { SuggestionDrawer, questionsOf } from '../../src/components/SuggestionDrawer.jsx';
 import { EmptyState } from '../../src/components/EmptyState.jsx';
 import { AuthGate } from '../../src/components/AuthGate.jsx';
 import { AdminIngestionPanel } from '../../src/components/AdminIngestionPanel.jsx';
-import { ContextPanel } from '../../src/components/ContextPanel.jsx';
 import { Robot } from '../../src/components/Robot.jsx';
 import { AdminRequestsPanel } from '../../src/components/AdminRequestsPanel.jsx';
 import { AdminBugsPanel } from '../../src/components/AdminBugsPanel.jsx';
@@ -22,7 +25,7 @@ export function html(node) {
   return renderToStaticMarkup(node);
 }
 
-export { Turn, MarkdownRenderer, PitchCard, RevisableDeliverable, TopBar, Composer, isSubmitKey, Sidebar, ProfilePanel, EmptyState, AuthGate, AdminIngestionPanel, ContextPanel, Robot, AdminRequestsPanel, AdminBugsPanel, PageEmpty, PageToolbar };
+export { BugReport, Turn, MarkdownRenderer, PitchCard, RevisableDeliverable, TopBar, Composer, isSubmitKey, Sidebar, ProfilePage, UserMenu, ConsoleTabs, SuggestionDrawer, questionsOf, EmptyState, AuthGate, AdminIngestionPanel, Robot, AdminRequestsPanel, AdminBugsPanel, PageEmpty, PageToolbar };
 
 
 

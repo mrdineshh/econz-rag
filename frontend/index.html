@@ -4,20 +4,28 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#001f3e" />
-  <!-- One theme for everyone: light only. Stops a browser's or extension's "dark mode" from recolouring the app. -->
-  <meta name="color-scheme" content="only light" />
-  <style>html{color-scheme:only light;background:#d9e7f1}</style>
+  <meta name="theme-color" content="#f7f6f4" />
+  <!-- Light or dark is the person's own choice in the app (never the browser's "auto dark"). Applied before the first paint. -->
+  <meta name="color-scheme" content="light dark" />
+  <script>
+    try {
+      var c = localStorage.getItem('econz.theme');
+      var dark = c === 'dark' || (c === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    } catch (e) { document.documentElement.dataset.theme = 'light'; }
+  </script>
+  <style>html{color-scheme:light;background:#f7f6f4}html[data-theme="dark"]{color-scheme:dark;background:#0f0f11}</style>
   <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-title" content="Econz" />
+  <meta name="apple-mobile-web-app-title" content="Repository AI" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <title>Econz Intelligence</title>
+  <title>Repository AI</title>
   <meta name="description"
-    content="AI-powered grounded sales pitch and email generator with inline source citations, related case studies, and conversation history." />
+    content="Repository AI. Knowledge. Smarter. Together. Find use cases, draft outreach and build client decks, grounded in your library." />
 </head>
 
 <body>

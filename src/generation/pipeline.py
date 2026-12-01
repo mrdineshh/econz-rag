@@ -321,7 +321,7 @@ def run_pipeline(
         if "thank" in q_lower or "thx" in q_lower:
             reply = "You're very welcome! Let me know if you need anything else — whether it's looking up a specific use case, exploring solution angles, or preparing a pitch brief."
         elif "who are you" in q_lower or "what can you do" in q_lower:
-            reply = "I'm the Econz AI Solution Consultant. I specialize in helping you explore and position our enterprise capabilities across all active industry verticals and solution areas. Whether you're looking for verified case studies, brainstorming new solution architectures, or preparing client-facing executive summaries and outreach, I'm here to help."
+            reply = "I'm Repository AI, your solution consultant. I specialize in helping you explore and position our enterprise capabilities across all active industry verticals and solution areas. Whether you're looking for verified case studies, brainstorming new solution architectures, or preparing client-facing executive summaries and outreach, I'm here to help."
         else:
             reply = "Hello! How can I help you today? Let me know if you'd like to explore our case studies, position a solution for a specific prospect, or brainstorm new use cases across our capabilities."
 

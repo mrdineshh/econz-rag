@@ -65,7 +65,7 @@ test('the mascot has four looks, and each mood maps to one', () => {
 });
 
 test('the speech bubble greets, shows what it is doing, says it is creating the response, and says what it found', () => {
-  assert.deepEqual(bubbleFor({ face: 'idle' }), { kind: 'idle', text: "Hi! I'm Econz, your AI assistant. How can I help you today?" });
+  assert.deepEqual(bubbleFor({ face: 'idle' }), { kind: 'idle', text: "Hi! I'm your Repository AI assistant. How can I help you today?" });
   const thinking = bubbleFor({ face: 'thinking', mood: 'check', label: 'Checking the library covers this topic' });
   assert.equal(thinking.kind, 'typing');
   assert.match(thinking.text, /Checking what the library really covers.*\(Checking the library covers this topic\)/);   // the real stage, not a made-up one

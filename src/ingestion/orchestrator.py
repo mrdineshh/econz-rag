@@ -92,6 +92,14 @@ def load_chunks(path: Path) -> Dict[str, Dict[str, Any]]:
     return {c["chunk_id"]: {"hash": c.get("chunk_content_hash", ""), "document_id": c.get("document_id", "")} for c in chunks}
 
 
+def load_skipped(path: Path) -> List[Dict[str, str]]:
+    """The files Phase 2 left out of a manifest, with why: [{document_id, file, reason}]."""
+    if not Path(path).exists():
+        return []
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    return list(data.get("skipped_documents") or []) if isinstance(data, dict) else []
+
+
 # ── What changed ──────────────────────────────────────────────────────────────
 
 def diff_inventory(old: Dict[str, Dict[str, Any]], new: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
@@ -244,8 +252,22 @@ class Ingestion:
         if code != 0 or not (run_dir / "chunk_manifest.json").exists():
             return self._failed(run_dir, "mode", "Phase 2 (chunking) failed or its validation did not pass.", log2)
 
-        files = diff_inventory(load_inventory(self.paths.baseline_dir / "source_inventory.json"), load_inventory(run_dir / "source_inventory.json"))
-        chunks = diff_chunks(load_chunks(self.paths.baseline_dir / "chunk_manifest.json"), load_chunks(run_dir / "chunk_manifest.json"))
+        old_inv = load_inventory(self.paths.baseline_dir / "source_inventory.json")
+        new_inv = load_inventory(run_dir / "source_inventory.json")
+        old_chunks = load_chunks(self.paths.baseline_dir / "chunk_manifest.json")
+        new_chunks = load_chunks(run_dir / "chunk_manifest.json")
+        # A skipped file counts as it was last ingested (unchanged), or as invalid when it never was: not as new, changed or removed.
+        skipped = load_skipped(run_dir / "chunk_manifest.json")
+        for item in skipped:
+            doc_id = item["document_id"]
+            if old_inv.get(doc_id, {}).get("status") == _VALID:
+                new_inv[doc_id] = old_inv[doc_id]
+                new_chunks.update({cid: c for cid, c in old_chunks.items() if c["document_id"] == doc_id})
+            else:
+                new_inv.pop(doc_id, None)
+        files = diff_inventory(old_inv, new_inv)
+        chunks = diff_chunks(old_chunks, new_chunks)
+        files["invalid"] += [{"document": s["document_id"], "file": s["file"], "errors": [s["reason"]]} for s in skipped]
         changed = has_changes(files, chunks)
         rep = {"run_id": run_dir.name, "mode": "check", "files": files, "chunks": chunks, "notes": [],
                "result": "CHANGES FOUND" if changed else "NO CHANGES",
@@ -254,10 +276,16 @@ class Ingestion:
         if rep["first_run"]:
             rep["notes"].append("There is no earlier ingested state to compare with, so everything counts as new "
                                 "(chunks that are already in the index are not embedded again).")
-        if files["removed"] or chunks["removed"]:
-            rep["notes"].append("Removed files or chunks are only reported. This pipeline never deletes: retiring content is a separate, approved step.")
+        if files["removed"]:
+            rep["notes"].append("Removed files are only reported: this pipeline never deletes, so their content stays in the database "
+                                "and the index.")
+        if chunks["removed"] and files["changed"]:
+            rep["notes"].append("Sections that a replaced file no longer contains are taken out of the new index when you publish it. Their "
+                                "text is kept in the database, so a rollback still works.")
         if files["invalid"]:
-            rep["notes"].append(f"{len(files['invalid'])} invalid file(s) are skipped until their header is fixed.")
+            rep["notes"].append(f"{len(files['invalid'])} file(s) are skipped until they are fixed; the other files are not affected.")
+        for item in skipped:
+            rep["notes"].append(f"Skipped {item['file']}: {item['reason']}.")
         self._write_report(run_dir, rep)
         return (EXIT_CHANGES if changed else EXIT_OK), rep
 
@@ -317,8 +345,10 @@ class Ingestion:
             else:
                 rep["notes"].append(f"Phase 4 wrote {written} point(s) but the manifest diff expected {expected}. Review the Phase 4 log before promoting.")
 
-        for name in _BASELINE_FILES:                       # only now does the last-ingested state move
-            shutil.copy2(run_dir / name, self.paths.baseline_dir / name)
+        if stats.get("retired"):
+            rep["notes"].append(f"{stats['retired']} outdated section(s) of replaced files were taken out of the new index.")
+
+        self._move_baseline(run_dir)                       # only now does the last-ingested state move
         rep["result"] = "APPLIED (candidate index ready)" if not remote else "APPLIED (remote Qdrant written)"
         rep["notes"].append("The live index folder was not touched." if not remote else "The remote Qdrant was written directly.")
         rep["next"] = ([f"python scripts/ingest_all.py --promote-index {run_dir.name}   (copies the candidate over data/qdrant_db, after a backup)",
@@ -334,6 +364,35 @@ class Ingestion:
             rep["notes"].append(log_tail(log))                 # the admin cannot open the log file inside the service: show its end here
         self._write_report(run_dir, rep)
         return EXIT_FAILED, rep
+
+    def _move_baseline(self, run_dir: Path) -> None:
+        """
+        This run's inventory and manifest become the "last ingested" state. A skipped file was NOT ingested: it keeps its earlier
+        record and chunks, or has none, so the next run looks at it again.
+        """
+        skipped = {s["document_id"] for s in load_skipped(run_dir / "chunk_manifest.json")}
+        if not skipped:
+            for name in _BASELINE_FILES:
+                shutil.copy2(run_dir / name, self.paths.baseline_dir / name)
+            return
+
+        def _read(path: Path, empty: Any) -> Any:
+            return json.loads(path.read_text(encoding="utf-8")) if path.exists() else empty
+
+        inventory = _read(run_dir / "source_inventory.json", [])
+        manifest = _read(run_dir / "chunk_manifest.json", {})
+        old = load_inventory(self.paths.baseline_dir / "source_inventory.json")
+        old_manifest = _read(self.paths.baseline_dir / "chunk_manifest.json", {})
+        records = []
+        for record in inventory:
+            doc_id = record.get("document_id")
+            if doc_id not in skipped:
+                records.append(record)
+            elif old.get(doc_id, {}).get("status") == _VALID:
+                records.append(old[doc_id])
+        manifest["chunks"] = manifest.get("chunks", []) + [c for c in old_manifest.get("chunks", []) if c.get("document_id") in skipped]
+        for name, data in (("source_inventory.json", records), ("chunk_manifest.json", manifest)):
+            (self.paths.baseline_dir / name).write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
 
     def _backup_baseline(self, run_dir: Path) -> None:
         prev = run_dir / "previous"
@@ -367,7 +426,8 @@ class Ingestion:
 
 
 _P4_FIELDS = {"inserted": r"Points Inserted\s*:\s*(\d+)", "updated": r"Points Updated\s*:\s*(\d+)", "skipped": r"Points Skipped[^:]*:\s*(\d+)",
-              "failed": r"Points Failed\s*:\s*(\d+)", "final": r"Qdrant Points Final\s*:\s*(\d+)", "stale": r"Stale Points Detected\s*:\s*(\d+)"}
+              "failed": r"Points Failed\s*:\s*(\d+)", "final": r"Qdrant Points Final\s*:\s*(\d+)", "stale": r"Stale Points Detected\s*:\s*(\d+)",
+              "retired": r"Points Retired\s*:\s*(\d+)"}
 
 
 def parse_phase4(text: str) -> Dict[str, int]:

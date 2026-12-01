@@ -68,6 +68,11 @@ SUPPORTED_DOC_TYPES: frozenset[str] = frozenset(
         "technical-overview",
         "company-overview",
         "one-pager",
+        # Aliases / extended types — all fall back to technical-overview chunker
+        "technical-reference",
+        "solution-overview",
+        "product-overview",
+        "architecture-overview",
     }
 )
 
@@ -853,10 +858,16 @@ def chunk_document(inv_record: dict, raw_text: str) -> tuple[list[dict], list[st
         )
 
     else:
-        orphans.append(
-            f"[{document_id}] Unsupported doc_type '{doc_type}' — no chunking strategy available"
+        # Unknown/extended doc_type: fall back to technical-overview section chunker.
+        # This handles new types (e.g. 'technical-reference', 'solution-overview',
+        # 'product-overview') without requiring a code change. Warn but don't discard.
+        print(
+            f"[chunker] WARNING: Unknown doc_type '{doc_type}' for '{document_id}' — "
+            f"falling back to technical-overview section chunker"
         )
-        return [], orphans
+        chunks, strategy_orphans = _chunk_by_sections(
+            sections, doc, _TECH_SECTION_TYPE_MAP, "technical_section"
+        )
 
     orphans.extend(strategy_orphans)
     return chunks, orphans

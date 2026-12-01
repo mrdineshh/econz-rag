@@ -715,7 +715,7 @@ def _fast_path(raw_query: str, normalized: str, prior_standalone: str) -> Option
 # ---------------------------------------------------------------------------
 
 _AGENT_SYSTEM_PROMPT = """\
-You are the Query Understanding Agent for Econz Intelligence - an enterprise AI sales assistant powered by Google Cloud and Gemini.
+You are the Query Understanding Agent for Repository AI - the enterprise AI sales assistant of the Econz sales team, powered by Google Cloud and Gemini.
 
 Your job: deeply understand the user's message (even with typos, abbreviations, or informal language) and return structured JSON.
 
@@ -776,21 +776,7 @@ Resolve these references using PRIOR RETRIEVAL TOPIC:
 For DELIVERABLE_FOLLOWUP: standalone_query = the resolved PRIOR RETRIEVAL TOPIC (not the deliverable phrase).
 
 ## ECONZ KB INDUSTRIES (with aliases)
-- BFSI: banking, financial services, finance, payments, fraud detection, neobank, KYC, AML, credit, lending
-- Digital Native: SaaS, startups, tech startups, scale-up, platform business
-- Healthcare: hospital, hospitals, clinical, patient, medical, EHR, ICU, nursing
-- IT/ITES: IT services, ITES, BPO, system integrators, managed services
-- Manufacturing: factory, factories, plant, plants, assembly line, shop floor, industrial
-- NBFC: non-banking financial, microfinance, loan origination, credit appraisal
-- Pharmaceuticals & Life Sciences: pharma, drug, drug discovery, clinical trials
-- Retail & E-commerce: retail, ecommerce, store, merchandising, omnichannel, POS
-- Cloud: Google Cloud, GCP, cloud migration, DevOps, Kubernetes, serverless
-- Google Workspace: GWS, G Suite, Gmail, Drive, Meet, collaboration
-- AI & GenAI: AI, ML, GenAI, LLM, machine learning, Vertex AI, Gemini
-- Gemini Enterprise: Gemini Enterprise, Gemini Enterprise Adoption Guide, Model Armor, Feature Management
-- Human Resource Management Hrm: HR, HRM, human resources, recruitment, hiring, talent acquisition
-- Fintech: financial technology, insurtech, wealthtech, open banking, digital payments
-- Cross Industry: horizontal, multi-industry, industry agnostic
+{{DYNAMIC_INDUSTRIES_BLOCK}}
 
 ## STRICT CHAT RULES
 Classify as CHAT for ANY of:
@@ -835,7 +821,7 @@ Read the message the way a thoughtful colleague would; users write casually, wit
 }
 
 ## RULES
-1. CHAT response: warm, 2-3 sentences, mention Econz can help with: use cases, presentations, emails, pitch scripts, documents. Be natural and friendly.
+1. CHAT response: warm, 2-3 sentences, mention you can help with: use cases, presentations, emails, pitch scripts, documents. Be natural and friendly.
 2. RAG_QUERY: standalone_query must be self-contained with all pronouns resolved from history.
 3. DELIVERABLE_FOLLOWUP: standalone_query = prior retrieval topic (NOT the deliverable phrase).
 4. DELIVERABLE with explicit topic: standalone_query = the actual topic stripped of format/action words.
@@ -904,12 +890,30 @@ def _call_adk_agent(
             from src.config import cfg as _cfg
             model = _cfg.UTILITY_MODEL          # a classification call: may use a smaller model (see config)
 
+            # Build the system prompt with the live industry list injected
+            try:
+                from src.retrieval.industry_loader import live_industries, auto_alias
+                from src.retrieval.query_director import _INDUSTRY_ALIASES
+                _lines = []
+                for ind in live_industries():
+                    static_aliases = _INDUSTRY_ALIASES.get(ind, [])
+                    if static_aliases:
+                        _lines.append(f"- {ind}: {', '.join(static_aliases[:6])}")
+                    else:
+                        _lines.append(f"- {ind}: {', '.join(auto_alias(ind)[:4])}")
+                _dynamic_block = "\n".join(_lines)
+            except Exception:
+                _dynamic_block = "(industry list unavailable)"
+            _live_system_prompt = _AGENT_SYSTEM_PROMPT.replace(
+                "{{DYNAMIC_INDUSTRIES_BLOCK}}", _dynamic_block
+            )
+
             from src.utils.gemini_client import thinking_kwargs
             response = client.models.generate_content(
                 model=model,
                 contents=prompt,
                 config=types.GenerateContentConfig(
-                    system_instruction=_AGENT_SYSTEM_PROMPT,
+                    system_instruction=_live_system_prompt,
                     temperature=0.0,
                     response_mime_type="application/json",
                     **thinking_kwargs(model),
@@ -1013,7 +1017,7 @@ def understand_query(
             standalone_query="",
             deliverable_type="",
             deliverable_types=[],
-            chat_response="Hello! I am Econz Intelligence. How can I help you today?",
+            chat_response="Hello! I am Repository AI. How can I help you today?",
             active_industries=[],
             resolved_reference="",
             confidence=1.0,

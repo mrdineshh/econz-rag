@@ -91,14 +91,24 @@ def test_download_link_only_for_files_from_your_own_conversations(server):
     assert client.get("/api/links/download/notes.txt").status_code == 400
 
 
-def test_issued_download_link_works_once_signed(server, monkeypatch):
+def test_issued_download_link_sends_the_file_itself_not_a_redirect(server, monkeypatch):
+    from src.storage import gcs_storage
     client = TestClient(server.app)
     chat_store.create_or_get_conversation("s1", UID)
-    chat_store.save_message_turn("s1", UID, "q", "chat", {}, pptx_filename="deck.pptx")
-    monkeypatch.setattr(server, "generate_download_signed_url", lambda uri, filename, expiration_minutes: "https://storage.example/signed")
-    url = client.get("/api/links/download/deck.pptx").json()["url"]
+    chat_store.save_message_turn("s1", UID, "q", "chat", {}, pptx_filename="deck_only_in_bucket.pptx")
+    asked = []
+    monkeypatch.setattr(gcs_storage, "download_pdf_bytes", lambda uri: asked.append(uri) or b"PK-deck")
+    url = client.get("/api/links/download/deck_only_in_bucket.pptx").json()["url"]
     res = client.get(url, follow_redirects=False)
-    assert res.status_code == 302 and res.headers["location"] == "https://storage.example/signed"
+    assert res.status_code == 200 and res.content == b"PK-deck"
+    assert res.headers["content-disposition"] == 'attachment; filename="deck_only_in_bucket.pptx"'
+    assert asked[0].endswith("outputs/pptx/deck_only_in_bucket.pptx")
+
+    def gone(uri):
+        raise FileNotFoundError(uri)
+    monkeypatch.setattr(gcs_storage, "download_pdf_bytes", gone)
+    missing = client.get(url)
+    assert missing.status_code == 404 and "no longer available" in missing.json()["detail"]
 
 
 def test_debug_sources_endpoint_is_gone(server):

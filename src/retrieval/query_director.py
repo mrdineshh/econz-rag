@@ -24,6 +24,8 @@ import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.retrieval.industry_loader import auto_alias, live_industries
+
 
 # ── Supported Retrieval Modes ──────────────────────────────────────────────────
 
@@ -49,24 +51,26 @@ _KNOWLEDGE_TYPES = {
 
 # ── Canonical Direct KB Industries Catalogue ───────────────────────────────────
 
-CANONICAL_KB_INDUSTRIES: List[str] = [
-    "BFSI",
-    "Digital Native",
-    "Healthcare",
-    "IT/ITES",
-    "Manufacturing",
-    "NBFC",
-    "Pharmaceuticals & Life Sciences",
-    "Retail & E-commerce",
-    "Cloud",
-    "Google Workspace",
-    # Additional indexed industries (ai_genai, fintech, cross_industry)
-    "AI & GenAI",
-    "Gemini Enterprise",
-    "Human Resource Management Hrm",
-    "Fintech",
-    "Cross Industry",
-]
+# ---------------------------------------------------------------------------
+# CANONICAL_KB_INDUSTRIES — backward-compat shim.
+# Tests and other modules that import this name still work.
+# At runtime this always delegates to industry_loader.live_industries() so
+# newly ingested industries are visible without a redeploy.
+# ---------------------------------------------------------------------------
+class _DynamicIndustryList(list):
+    """A list subclass that reloads from Qdrant each time it is iterated."""
+
+    def __iter__(self):  # type: ignore[override]
+        return iter(live_industries())
+
+    def __contains__(self, item: object) -> bool:
+        return item in live_industries()
+
+    def __len__(self) -> int:
+        return len(live_industries())
+
+
+CANONICAL_KB_INDUSTRIES: List[str] = _DynamicIndustryList()  # type: ignore[assignment]
 
 _INDUSTRY_ALIASES: Dict[str, List[str]] = {
     "Gemini Enterprise": [
@@ -133,33 +137,71 @@ _INDUSTRY_ALIASES: Dict[str, List[str]] = {
 def normalize_industry_name(raw_text: str) -> Optional[str]:
     """
     Normalize user industry wording / alias to canonical KB industry name.
+
+    Priority:
+    1. Exact case-insensitive match against live Qdrant industries.
+    2. Static alias table (_INDUSTRY_ALIASES).
+    3. Auto-generated slug aliases for any industry returned by live_industries()
+       that is NOT already in _INDUSTRY_ALIASES (covers newly added industries
+       without requiring a code change or redeploy).
+
     Returns canonical string or None.
     """
     if not raw_text:
         return None
     text_lower = raw_text.lower().strip()
-    # Check exact canonical match
-    for ind in CANONICAL_KB_INDUSTRIES:
+
+    # 1. Exact match against live industries
+    for ind in live_industries():
         if ind.lower() == text_lower:
             return ind
-    # Check aliases
+
+    # 2. Static alias table
     for canonical, aliases in _INDUSTRY_ALIASES.items():
         for alias in aliases:
             if re.search(rf"\b{re.escape(alias)}\b", text_lower):
                 return canonical
+
+    # 3. Dynamic slug matching for industries not in the static alias dict
+    static_known = set(_INDUSTRY_ALIASES.keys())
+    for ind in live_industries():
+        if ind in static_known:
+            continue  # already handled above
+        for slug in auto_alias(ind):
+            if re.search(rf"\b{re.escape(slug.lower())}\b", text_lower):
+                return ind
+
     return None
 
 
 def extract_all_target_industries(text: str) -> List[str]:
-    """Extract all matching canonical KB industries from query text."""
+    """
+    Extract all matching canonical KB industries from query text.
+
+    Checks static aliases first (ordered, deterministic), then auto-aliases
+    for any dynamically loaded industry not covered by the static dict.
+    """
     found: List[str] = []
     text_lower = text.lower()
+
+    # Static aliases (preserves ordering)
     for canonical, aliases in _INDUSTRY_ALIASES.items():
         for alias in aliases:
             if re.search(rf"\b{re.escape(alias)}\b", text_lower):
                 if canonical not in found:
                     found.append(canonical)
                 break
+
+    # Dynamic industries not in the static alias dict
+    static_known = set(_INDUSTRY_ALIASES.keys())
+    for ind in live_industries():
+        if ind in static_known or ind in found:
+            continue
+        for slug in auto_alias(ind):
+            if re.search(rf"\b{re.escape(slug.lower())}\b", text_lower):
+                found.append(ind)
+                break
+
     return found
 
 

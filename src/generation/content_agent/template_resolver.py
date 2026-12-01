@@ -383,7 +383,7 @@ class TemplateResolver:
             conn = get_db_connection()
             is_sqlite = hasattr(conn, "row_factory")
             cur = conn.cursor()
-            sql = "SELECT content FROM chunks WHERE LOWER(industry) = LOWER(%s) AND LOWER(doc_type) = LOWER(%s) ORDER BY chunk_index ASC;"
+            sql = "SELECT content FROM chunks WHERE LOWER(industry) = LOWER(%s) AND LOWER(doc_type) = LOWER(%s) AND chunk_index >= 0 ORDER BY chunk_index ASC;"
             adapted = _adapt_sql(sql, is_sqlite)
             cur.execute(adapted, (industry, doc_type))
             rows = cur.fetchall()

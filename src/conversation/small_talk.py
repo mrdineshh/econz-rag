@@ -30,7 +30,7 @@ _RE = {
 _MAX_WORDS = 7
 
 REPLIES = {
-    "greeting": ("Hello! I'm Econz Intelligence. Ask me for use cases in an industry, what Econz can do for a customer, "
+    "greeting": ("Hello! I'm Repository AI. Ask me for use cases in an industry, what Econz can do for a customer, "
                  "or ask me to draft a pitch, an email or a deck."),
     "thanks": "You're welcome! Tell me if you want more detail on any use case, or a pitch, an email or a deck from it.",
     "goodbye": "Goodbye! Come back any time you need use cases, a pitch, an email or a deck.",

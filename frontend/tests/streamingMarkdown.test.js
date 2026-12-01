@@ -54,3 +54,15 @@ test('saved answers never show the old inline markers', () => {
   assert.equal(stripLegacyMarkers('Nothing to remove'), 'Nothing to remove');
   assert.equal(stripLegacyMarkers(null), null);
 });
+
+test('an older saved answer loses the list of document names, and nothing else', () => {
+  const saved = '### Fraud detection\n- **Outcome:** Fewer losses.\n\n### Also in the knowledge base\n- BFSI One Pager\n- EMAIL-001_Templates.pdf';
+  assert.equal(stripLegacyMarkers(saved).trim(), '### Fraud detection\n- **Outcome:** Fewer losses.');
+  const kept = stripLegacyMarkers('### Also in the knowledge base\n- A\n\nAsk me for more.');
+  assert.equal(kept.trim(), 'Ask me for more.');
+});
+
+test('a heading mark that has no words yet is not shown as "###"', () => {
+  assert.equal(s('Done.\n\n###'), 'Done.\n\n');
+  assert.equal(s('Done.\n\n### Next'), 'Done.\n\n### Next');
+});

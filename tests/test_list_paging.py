@@ -175,7 +175,7 @@ def test_a_long_list_answer_is_paged_and_names_what_is_left(server_module, monke
 def test_a_short_list_keeps_the_existing_behaviour(server_module, monkeypatch):
     conv = _conv("list all the use cases on manufacturing industry.", ["c1"], _evidence(4))
     md = _ask(server_module, monkeypatch, conv)["response"]["user_facing"]["formatted_markdown"]
-    assert "### Also in the knowledge base" in md and "Showing" not in md
+    assert "Also in the knowledge base" not in md and "Showing" not in md      # no list of source documents
 
 
 def test_the_page_size_is_a_setting(monkeypatch):

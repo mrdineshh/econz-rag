@@ -35,12 +35,12 @@ test('each failure gets a plain sentence that says what to do', () => {
 });
 
 test('a refused account is told which domain to use', () => {
-  assert.equal(signInMessage(new DomainNotAllowedError(['econz.net'])), 'Please sign in with your Econz account (@econz.net).');
+  assert.equal(signInMessage(new DomainNotAllowedError(['econz.net'])), 'Please sign in with your work account (@econz.net).');
   assert.equal(
     signInMessage(new DomainNotAllowedError(['econz.net', 'demo.econz.net'])),
-    'Please sign in with your Econz account (@econz.net or @demo.econz.net).',
+    'Please sign in with your work account (@econz.net or @demo.econz.net).',
   );
-  assert.equal(signInMessage(new DomainNotAllowedError([])), 'Please sign in with your Econz account.');
+  assert.equal(signInMessage(new DomainNotAllowedError([])), 'Please sign in with your work account.');
 });
 
 test('the app remembers that someone signed in, and forgets it on sign-out', () => {

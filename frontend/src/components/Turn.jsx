@@ -1,4 +1,4 @@
-﻿/**
+/**
  * src/components/Turn.jsx
  * Renders a single conversation turn: compact user bubble + off-white AI response surface.
  * Dedicated deliverable surfaces for EMAIL, PITCH, DOCUMENT, and PRESENTATION.
@@ -24,6 +24,9 @@ import { RevisableDeliverable } from './cards/RevisableDeliverable.jsx';
 import { useWordReveal } from '../hooks/useWordReveal.js';
 import { stabilizePartialMarkdown, stripLegacyMarkers } from '../lib/streamingMarkdown.js';
 import { Icon } from './Icon.jsx';
+import { Avatar } from './Avatar.jsx';
+import { BrandMark } from './Brand.jsx';
+import { BRAND } from '../lib/brand.js';
 import { ResponseActions } from './ResponseActions.jsx';
 import { SendMaterial } from './SendMaterial.jsx';
 import {
@@ -35,14 +38,12 @@ import {
 // ── Skeleton Loader ──────────────────────────────────────────────────────────
 function SkeletonResponse() {
   return (
-    <div className="skeleton-response">
+    <div className="skeleton-response" aria-hidden="true">
       <div className="skeleton-card">
-        <div className="skeleton" style={{ height: 14, width: '28%', borderRadius: 4, marginBottom: 12 }} />
-        <div className="skeleton" style={{ height: 22, width: '65%', borderRadius: 4, marginBottom: 16 }} />
-        <div className="skeleton" style={{ height: 14, width: '96%', borderRadius: 4, marginBottom: 8 }} />
-        <div className="skeleton" style={{ height: 14, width: '90%', borderRadius: 4, marginBottom: 8 }} />
-        <div className="skeleton" style={{ height: 14, width: '84%', borderRadius: 4, marginBottom: 8 }} />
-        <div className="skeleton" style={{ height: 14, width: '70%', borderRadius: 4 }} />
+        <div className="skeleton skeleton-line skeleton-line--title" />
+        <div className="skeleton skeleton-line" />
+        <div className="skeleton skeleton-line skeleton-line--mid" />
+        <div className="skeleton skeleton-line skeleton-line--short" />
       </div>
     </div>
   );
@@ -134,21 +135,8 @@ function TurnResponse({
   const answerAnimates = loading || (!interrupted && animate);
 
 
-  // Where the answer came from: the documents and sections its claims cite (one line each, collapsed).
-  const citedSources = (() => {
-    const seen = new Set();
-    const out = [];
-    for (const s of response?.provenance?.evidence_drawer || []) {
-      const title = s.document_title || s.title || '';
-      const section = s.section && s.section !== 'Overview' ? s.section : '';
-      const key = `${title}|${section}`;
-      if (!title || seen.has(key)) continue;
-      seen.add(key);
-      out.push({ key, title, section });
-      if (out.length >= 6) break;
-    }
-    return out;
-  })();
+  // Where an answer came from is not listed in the chat; only whether it cites anything (the actions row needs to know).
+  const hasCitations = Boolean(response?.provenance?.evidence_drawer?.length);
 
   // A requested deliverable that failed validation is never shown as a deliverable — say so.
   const deliverableFailed = !loading && !interrupted && validation?.status === 'FAIL';
@@ -297,8 +285,8 @@ function TurnResponse({
           {showCardTop && (
             <div className="response-card-top">
               <div className="assistant-head">
-                <span className="assistant-avatar" aria-hidden="true"><Icon name="sparkle" /></span>
-                <span className="assistant-name">Econz Intelligence</span>
+                <BrandMark className="assistant-avatar" />
+                <span className="assistant-name">{BRAND.name}</span>
               </div>
               {statusBadge && (
                 <div className="status-pill-badge">
@@ -323,18 +311,7 @@ function TurnResponse({
             </div>
           ))}
 
-          {!loading && !interrupted && citedSources.length > 0 && (
-            <details className="sources-list">
-              <summary>Sources ({citedSources.length})</summary>
-              <ul>
-                {citedSources.map((s) => (
-                  <li key={s.key}><span className="sources-doc">{s.title}</span>{s.section ? <span className="sources-section"> · {s.section}</span> : null}</li>
-                ))}
-              </ul>
-            </details>
-          )}
-
-          {!loading && !interrupted && sessionId && turnNumber && (citedSources.length > 0 || Boolean(answerText)) && (
+          {!loading && !interrupted && sessionId && turnNumber && (hasCitations || Boolean(answerText)) && (
             <ResponseActions
               sessionId={sessionId}
               turnNumber={turnNumber}
@@ -391,6 +368,7 @@ export const Turn = memo(function Turn({
   onRetryTurn,
   isLatest,
   showToast,
+  user,
 }) {
   const deliverableType = turn.deliverable_type || turn.response?.deliverable_type || 'NONE';
   const deliverable = turn.deliverable || turn.response?.deliverable || null;
@@ -402,6 +380,7 @@ export const Turn = memo(function Turn({
   return (
     <div className="turn-container">
       <div className="user-turn-row">
+        <Avatar user={user} />
         <div className="user-bubble">{turn.user_query}</div>
       </div>
       {turn.attachments?.length > 0 && (

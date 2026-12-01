@@ -1,11 +1,9 @@
 /**
  * src/App.jsx
- * Root application component for Econz Intelligence.
- * 3-column enterprise workspace:
- *  - Left Sidebar: conversations (frosted glass)
- *  - Main Conversation Thread with the top bar (title, context toggle, profile)
- *  - Right-Hand Collapsible Context Panel
- *  - Profile panel (top right): account, Google Drive, sign out
+ * Root component for Repository AI.
+ *  - Left sidebar: conversations (an arrow folds it into a slim rail), "Report a bug", and the account button with its menu
+ *  - Main area: the chat, the profile page, or the admin console
+ *  - Right: follow-up questions, folded into an edge tab until opened
  */
 
 import { useState, useRef, useEffect, useCallback } from 'react';
@@ -27,23 +25,30 @@ import {
   fetchNotices,
   fetchMyRequests,
   markNoticesSeen,
+  fetchProfile,
+  saveProfile,
+  submitMaterial,
 } from './lib/api.js';
 import { StreamCancelledError } from './lib/sse.js';
 import { classifyFailure } from './lib/errors.js';
 import { OFFLINE_NOTICE, ADMIN_PAGES } from './lib/uiText.js';
 import { shortTitle } from './lib/chatTitle.js';
 import { handledIds, handledToast, loadSeen, saveSeen, unseenHandled } from './lib/myRequests.js';
-import { CONTEXT_INLINE_MIN, SIDEBAR_INLINE_MIN, isOverlay, panelChange } from './lib/layout.js';
+import { SIDEBAR_INLINE_MIN, isOverlay, panelChange } from './lib/layout.js';
+import { applyTheme, loadTheme } from './lib/theme.js';
 import { useToast } from './hooks/useToast.js';
 import { AuthGate } from './components/AuthGate.jsx';
 import { Sidebar } from './components/Sidebar.jsx';
+import { BrandLoader } from './components/Brand.jsx';
 import { TopBar } from './components/TopBar.jsx';
 import { Composer } from './components/Composer.jsx';
 import { EmptyState } from './components/EmptyState.jsx';
 import { Turn } from './components/Turn.jsx';
 import { Toast } from './components/Toast.jsx';
-import { ProfilePanel } from './components/ProfilePanel.jsx';
-import { ContextPanel } from './components/ContextPanel.jsx';
+import { ProfilePage } from './components/ProfilePage.jsx';
+import { UserMenu } from './components/UserMenu.jsx';
+import { ConsoleTabs } from './components/ConsoleTabs.jsx';
+import { SuggestionDrawer, questionsOf } from './components/SuggestionDrawer.jsx';
 import { AdminBugsPanel } from './components/AdminBugsPanel.jsx';
 import { AdminRequestsPanel } from './components/AdminRequestsPanel.jsx';
 import { AdminIngestionPanel } from './components/AdminIngestionPanel.jsx';
@@ -72,7 +77,8 @@ const OFFLINE_RESPONSE = {
 };
 
 const EMPTY_FILES = [];
-// (SIDEBAR_INLINE_MIN and CONTEXT_INLINE_MIN, the widths at which the side panels start to float, are in lib/layout.js)
+const PROFILE_PAGE = { icon: 'user', title: 'Profile', subtitle: 'Your account, preferences and requests.' };
+// (SIDEBAR_INLINE_MIN, the width below which the sidebar floats over the page, is in lib/layout.js)
 
 // Collision-free ids (Date.now() repeats within a millisecond, e.g. a double click).
 function makeId(prefix) {
@@ -90,11 +96,13 @@ export default function App() {
   // Decided once: does this browser probably have a saved session? (see lib/signIn.js)
   const [returningVisitor] = useState(() => likelySignedIn());
   const [sidebarOpen, setSidebarOpen] = useState(() => typeof window === 'undefined' || window.innerWidth >= SIDEBAR_INLINE_MIN);
-  // The context panel is docked beside the conversation on wide screens (open by default there) and an
-  // overlay on narrow ones (closed by default); the top-bar button opens and closes it at every width.
-  const [contextOpen, setContextOpen] = useState(() => typeof window !== 'undefined' && window.innerWidth >= CONTEXT_INLINE_MIN);
   const [viewportW, setViewportW] = useState(() => (typeof window === 'undefined' ? 1440 : window.innerWidth));
-  const [profileOpen, setProfileOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);          // the small account menu
+  const [view, setView] = useState('chat');                       // chat | profile | console
+  const [profileTab, setProfileTab] = useState('account');
+  const [consoleTab, setConsoleTab] = useState('ingestion');
+  const [theme, setTheme] = useState(() => loadTheme());
+  const [jobRole, setJobRole] = useState('');
   const [driveStatus, setDriveStatus] = useState({ connected: false, google_account_email: null });
 
   const [sessions, setSessions] = useState([]);
@@ -104,12 +112,9 @@ export default function App() {
   const [attachments, setAttachments] = useState([]);
   const attachmentsRef = useRef([]);
   const [isAdmin, setIsAdmin] = useState(false);       // set from the server (/api/me), never from the browser
-  const [adminOpen, setAdminOpen] = useState(false);
   const [openBugs, setOpenBugs] = useState(0);
   const [openRequests, setOpenRequests] = useState(0);   // use cases people are waiting for (administrator only)
-  const [requestsOpen, setRequestsOpen] = useState(false);
   const lastRequestsRef = useRef(null);                  // the count at the last check, to tell what is new
-  const [ingestionOpen, setIngestionOpen] = useState(false);
   const [ingestion, setIngestion] = useState({ running: false, unseen: 0, candidate_ready: false, latest: null });  // knowledge ingestion (administrator only)
   const lastIngestionRef = useRef(null);                 // the summary at the last check, to tell when a run has finished
   const [submitting, setSubmitting] = useState(false);
@@ -167,7 +172,6 @@ export default function App() {
     const onResize = () => {
       const width = window.innerWidth;
       const change = panelChange(last, width);
-      if (change.context !== null) setContextOpen(change.context);
       if (change.sidebar !== null) setSidebarOpen(change.sidebar);
       setViewportW(width);
       last = width;
@@ -182,8 +186,7 @@ export default function App() {
       setIsAdmin(false);
       setOpenBugs(0);
       setOpenRequests(0);
-      setAdminOpen(false);
-      setRequestsOpen(false);
+      setView('chat');
       return undefined;
     }
     let alive = true;
@@ -217,13 +220,42 @@ export default function App() {
     window.addEventListener('focus', check);
     return () => { alive = false; window.removeEventListener('focus', check); };
   }, [user, showToast]);
-  useEffect(() => {                                    // opening the profile is "looking": the New tags show once, then clear
-    if (!profileOpen || !myRequests.length) return;
+  useEffect(() => {                                    // looking at "My requests" shows the New tags once, then clears them
+    if (view !== 'profile' || profileTab !== 'requests' || !myRequests.length) return;
     const ids = handledIds(myRequests);
     const timer = setTimeout(() => { saveSeen([...loadSeen(), ...ids]); setSeenHandled(loadSeen()); }, 2500);
     return () => clearTimeout(timer);
-  }, [profileOpen, myRequests]);
+  }, [view, profileTab, myRequests]);
   const unseenRequests = unseenHandled(myRequests, seenHandled).length;
+
+  // The theme: applied now and, on "System", whenever the device changes its own.
+  useEffect(() => {
+    applyTheme(theme);
+    if (theme !== 'system' || !window.matchMedia) return undefined;
+    const dark = window.matchMedia('(prefers-color-scheme: dark)');
+    const follow = () => applyTheme('system');
+    dark.addEventListener?.('change', follow);
+    return () => dark.removeEventListener?.('change', follow);
+  }, [theme]);
+
+  useEffect(() => {
+    if (!user) { setJobRole(''); return undefined; }
+    let alive = true;
+    fetchProfile().then((p) => { if (alive) setJobRole(p?.job_role || ''); }).catch(() => {});
+    return () => { alive = false; };
+  }, [user]);
+
+  const handleSaveRole = async (value) => {
+    const saved = await saveProfile(value);
+    setJobRole(saved?.job_role ?? value);
+  };
+
+  // A typed request goes the same way as "send this to the team": the details are kept for a while so the team can read them.
+  const handleSubmitRequest = async (subject, details) => {
+    await submitMaterial([{ name: 'Use case request', text: details || subject }], subject);
+    const { requests } = await fetchMyRequests();
+    setMyRequests(requests || []);
+  };
 
   const [notices, setNotices] = useState(null);
   useEffect(() => {
@@ -432,7 +464,7 @@ export default function App() {
   const NEAR_BOTTOM_PX = 80;
   const scrollToBottom = useCallback(() => {
     const el = threadRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (el && !el.querySelector('.empty-state')) el.scrollTop = el.scrollHeight;     // the welcome screen starts at its top
   }, []);
 
   const handleThreadScroll = useCallback(() => {
@@ -516,7 +548,10 @@ export default function App() {
     updateTurn(sessionId, turnId, (t) => ({ ...t, pitchHistory }));
   }, [updateTurn]);
 
-  const handleSelectPrompt = useCallback((text) => setInput(text), []);
+  const handleSelectPrompt = useCallback((text) => {
+    setInput(text);
+    requestAnimationFrame(() => document.getElementById('pitch-input')?.focus());     // ready to edit or send
+  }, []);
 
   const handleStop = useCallback(() => {
     if (abortRef.current) abortRef.current.abort();
@@ -773,30 +808,28 @@ export default function App() {
   // A returning visitor is probably about to land in the app, so a spinner is calmer than flashing the
   // sign-in page. A new visitor gets the sign-in page immediately instead of waiting for the check.
   if (authLoading && returningVisitor) {
-    return (
-      <div className="loading-screen">
-        <div className="loading-spinner" />
-        <div className="loading-text">Loading Econz Intelligence…</div>
-      </div>
-    );
+    return <BrandLoader />;
   }
 
-  // ── The administrator's pages (use case requests, knowledge ingestion, bug reports): one at a time, in the main area ──
-  const closePages = () => { setIngestionOpen(false); setRequestsOpen(false); setAdminOpen(false); };
-  const openPage = (name) => {
-    setProfileOpen(false);
-    setIngestionOpen(name === 'ingestion');
-    setRequestsOpen(name === 'requests');
-    setAdminOpen(name === 'bugs');
-  };
-  const page = !isAdmin ? null : ingestionOpen ? ADMIN_PAGES.ingestion : requestsOpen ? ADMIN_PAGES.requests : adminOpen ? ADMIN_PAGES.bugs : null;
-  const adminPages = isAdmin ? (
+  // ── Pages in the main area: the profile (everyone) and the admin console (administrators; the server refuses everyone else) ──
+  const showChat = () => { setView('chat'); setProfileOpen(false); };
+  const openProfile = (tab) => { setProfileTab(tab); setView('profile'); setProfileOpen(false); };
+  const openConsole = (tab) => { setConsoleTab(tab || (openRequests ? 'requests' : 'ingestion')); setView('console'); setProfileOpen(false); };
+  const inConsole = isAdmin && view === 'console';
+  const page = view === 'profile' ? PROFILE_PAGE : inConsole ? ADMIN_PAGES[consoleTab] : null;
+  const adminPages = inConsole ? (
     <>
-      <AdminIngestionPanel open={ingestionOpen} onClose={closePages} onChanged={refreshIngestion} showToast={showToast} />
-      <AdminBugsPanel open={adminOpen} onClose={closePages} onCountsChange={(counts) => setOpenBugs(counts?.open || 0)} showToast={showToast} />
+      <ConsoleTabs tab={consoleTab} onTab={setConsoleTab} openRequests={openRequests} openBugs={openBugs} ingestion={ingestion} />
+    </>
+  ) : null;
+  // The three admin pages stay mounted for an administrator, so an upload keeps going while another page is open.
+  const adminPanels = isAdmin ? (
+    <>
+      <AdminIngestionPanel open={inConsole && consoleTab === 'ingestion'} onClose={showChat} onChanged={refreshIngestion} showToast={showToast} />
+      <AdminBugsPanel open={inConsole && consoleTab === 'bugs'} onClose={showChat} onCountsChange={(counts) => setOpenBugs(counts?.open || 0)} showToast={showToast} />
       <AdminRequestsPanel
-        open={requestsOpen}
-        onClose={closePages}
+        open={inConsole && consoleTab === 'requests'}
+        onClose={showChat}
         onCountsChange={(counts) => { setOpenRequests(counts?.open || 0); lastRequestsRef.current = counts?.open || 0; }}
         showToast={showToast}
       />
@@ -806,16 +839,46 @@ export default function App() {
     return <AuthGate onLogin={handleGoogleLogin} signingIn={signingIn} error={signInError} />;
   }
 
+  const waitingForYou = (isAdmin ? openBugs + openRequests + (ingestion.unseen || 0) : 0) + unseenRequests;
+
   return (
     <div className="app-layout">
       <Sidebar
         isOpen={sidebarOpen}
         sessions={sessions}
         activeSessionId={activeSessionId}
-        onNewChat={() => { closePages(); handleNewChat(); }}
-        onSelectSession={(id) => { closePages(); setActiveSessionId(id); }}
+        onNewChat={() => { showChat(); handleNewChat(); }}
+        onSelectSession={(id) => { showChat(); setActiveSessionId(id); if (isOverlay('sidebar', viewportW)) setSidebarOpen(false); }}
         onDeleteSession={handleDeleteSession}
         onRenameSession={handleRenameSession}
+        onToggle={() => setSidebarOpen((o) => !o)}
+        bugContext={buildBugContext({
+          sessionId: activeSessionId,
+          turn: latestAnsweredTurn(turns),
+          userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
+          page: typeof window !== 'undefined' ? window.location.href : '',
+        })}
+        showToast={showToast}
+        user={user}
+        driveConnected={Boolean(driveStatus?.connected)}
+        profileOpen={profileOpen}
+        onOpenProfile={() => setProfileOpen((o) => !o)}
+        profileAlertCount={waitingForYou}
+        menu={profileOpen ? (
+          <UserMenu
+            user={user}
+            isAdmin={isAdmin}
+            theme={theme}
+            onTheme={setTheme}
+            onClose={() => setProfileOpen(false)}
+            onOpenProfile={() => openProfile('account')}
+            onOpenRequests={() => openProfile('requests')}
+            onOpenConsole={() => openConsole()}
+            onLogout={() => { showChat(); handleLogout(); }}
+            newAnswers={unseenRequests}
+            adminWaiting={isAdmin ? openBugs + openRequests + (ingestion.unseen || 0) : 0}
+          />
+        ) : null}
       />
 
       <main className="main-content">
@@ -823,19 +886,36 @@ export default function App() {
           activeSession={activeSession}
           onToggleSidebar={() => setSidebarOpen((o) => !o)}
           onRenameSession={handleRenameSession}
-          user={user}
-          driveConnected={Boolean(driveStatus?.connected)}
-          profileOpen={profileOpen}
-          onOpenProfile={() => setProfileOpen(true)}
-          contextOpen={contextOpen}
-          onToggleContext={() => setContextOpen((o) => !o)}
-          profileAlertCount={(isAdmin ? openBugs + openRequests + (ingestion.unseen || 0) : 0) + unseenRequests}
+          alert={waitingForYou > 0}
           page={page}
+          onBack={showChat}
         />
 
         {adminPages}
+        {adminPanels}
 
-        {!page && (<>
+        <ProfilePage
+          open={view === 'profile'}
+          tab={profileTab}
+          onTab={setProfileTab}
+          user={user}
+          isAdmin={isAdmin}
+          role={jobRole}
+          onSaveRole={handleSaveRole}
+          theme={theme}
+          onTheme={setTheme}
+          driveStatus={driveStatus}
+          onConnectDrive={handleConnectDrive}
+          onDisconnectDrive={handleDisconnectDrive}
+          onLogout={() => { showChat(); handleLogout(); }}
+          conversationCount={sessions.filter((s) => (s.turns?.length || 0) > 0 || (s.turnCount || 0) > 0).length}
+          myRequests={myRequests}
+          seenRequests={seenHandled}
+          notices={notices}
+          onSubmitRequest={handleSubmitRequest}
+        />
+
+        {view === 'chat' && (<>
 
         <div className="thread" ref={threadRef} onScroll={handleThreadScroll} role="main" aria-label="Conversation thread">
           <div className="thread-inner" ref={threadInnerRef}>
@@ -853,6 +933,7 @@ export default function App() {
                 <Turn
                   key={turn.id}
                   turn={turn}
+                  user={user}
                   turnNumber={turnIdx + 1}
                   sessionId={activeSessionId}
                   onSelectPrompt={handleSelectPrompt}
@@ -885,52 +966,18 @@ export default function App() {
         </>)}
       </main>
 
-      {((contextOpen && isOverlay('context', viewportW)) || (sidebarOpen && isOverlay('sidebar', viewportW))) && (
-        <div
-          className="panel-scrim"
-          aria-hidden="true"
-          onClick={() => {
-            if (isOverlay('context', viewportW)) setContextOpen(false);
-            if (isOverlay('sidebar', viewportW)) setSidebarOpen(false);
-          }}
+      {view === 'chat' && (
+        <SuggestionDrawer
+          key={activeSessionId}
+          questions={questionsOf(latestAnsweredTurn(turns))}
+          busy={submitting}
+          onSelect={handleSelectPrompt}
         />
       )}
 
-      <ContextPanel
-        turn={latestAnsweredTurn(turns)}
-        open={contextOpen}
-        onClose={() => setContextOpen(false)}
-        onOpen={() => setContextOpen(true)}
-        onSelectPrompt={handleSelectPrompt}
-        bugContext={buildBugContext({
-          sessionId: activeSessionId,
-          turn: latestAnsweredTurn(turns),
-          userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
-          page: typeof window !== 'undefined' ? window.location.href : '',
-        })}
-        showToast={showToast}
-        notices={notices}
-      />
-
-      <ProfilePanel
-        open={profileOpen}
-        user={user}
-        driveStatus={driveStatus}
-        conversationCount={sessions.filter((s) => (s.turns?.length || 0) > 0 || (s.turnCount || 0) > 0).length}
-        onClose={() => setProfileOpen(false)}
-        onConnectDrive={handleConnectDrive}
-        onDisconnectDrive={handleDisconnectDrive}
-        onLogout={() => { setProfileOpen(false); handleLogout(); }}
-        isAdmin={isAdmin}
-        myRequests={myRequests}
-        seenRequests={seenHandled}
-        openRequests={openRequests}
-        ingestion={ingestion}
-        openBugs={openBugs}
-        onOpenRequests={() => openPage('requests')}
-        onOpenIngestion={() => openPage('ingestion')}
-        onOpenBugs={() => openPage('bugs')}
-      />
+      {sidebarOpen && isOverlay('sidebar', viewportW) && (
+        <div className="panel-scrim" aria-hidden="true" onClick={() => setSidebarOpen(false)} />
+      )}
 
       <Toast message={toast} />
     </div>

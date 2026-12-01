@@ -72,6 +72,7 @@ export function stabilizePartialMarkdown(text) {
   }
 
   const prefix = lines.length ? `${lines.join('\n')}\n` : '';
+  if (/^\s*#{1,6}\s*$/.test(tail)) return prefix;      // a heading mark with no words yet
   return prefix + closeInlineMarkers(tail);
 }
 
@@ -84,6 +85,8 @@ export function stabilizePartialMarkdown(text) {
 export function stripLegacyMarkers(text) {
   if (!text) return text;
   return String(text)
+    // answers saved earlier may still carry the list of document names that used to be added under them
+    .replace(/\n*^### Also in the knowledge base[ \t]*\n(?:[ \t]*[-*].*(?:\n|$))*/m, '')
     .replace(/[ 	]*\*?\(inferred\)\*?/gi, '')
     .replace(/\*?\(not confirmed by the documents\)\*?[ 	]*/gi, '');
 }

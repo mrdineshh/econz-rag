@@ -1,6 +1,6 @@
 /**
  * frontend/src/components/MarkdownRenderer.jsx
- * Zero-dependency enterprise Markdown renderer for Econz Intelligence.
+ * Zero-dependency enterprise Markdown renderer for Repository AI.
  * Parses headers, bold, italics, bullet lists, numbered steps (01, 02), code blocks, blockquotes, and paragraphs.
  */
 

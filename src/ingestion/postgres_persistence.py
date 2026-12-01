@@ -402,7 +402,8 @@ def extract_sections_from_manifest(manifest_data: Dict[str, Any]) -> List[Dict[s
         }
         sections.append(section)
 
-    return sections
+    # One record per section_id: a long section is split into several chunks, and a heading can repeat, but it is still one row.
+    return list({s["section_id"]: s for s in sections}.values())
 
 
 def extract_chunks_from_manifest(manifest_data: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -443,6 +444,36 @@ def extract_chunks_from_manifest(manifest_data: Dict[str, Any]) -> List[Dict[str
         chunks.append(chunk)
 
     return chunks
+
+
+# ── Replaced files ────────────────────────────────────────────────────────────
+
+def _retire_replaced_chunks(cur: Any, docs: List[Dict[str, Any]], chunks: List[Dict[str, Any]], is_sqlite: bool) -> int:
+    """
+    A replaced file can add, rename or remove sections, so chunk ids and positions change. Rows are never deleted: a chunk that is no
+    longer in its file gets a NEGATIVE chunk_index. That marks it retired (keyword search and the index builder skip it), frees its
+    position for the new chunk, and keeps its text, so the live index (and a rollback) can still read it. A chunk that comes back, or
+    only moved, gets its position again from the upsert that follows. Only documents in this manifest are touched.
+
+    Returns how many chunks were newly retired. Runs inside the caller's transaction.
+    """
+    in_manifest = {c["chunk_id"]: c["chunk_index"] for c in chunks}
+    doc_ids = {d["document_id"] for d in docs}
+    cur.execute("SELECT chunk_id, document_id, chunk_index FROM chunks;")
+    rows = [(row[0], row[1], row[2]) for row in cur.fetchall() if row[1] in doc_ids]
+
+    lowest: Dict[str, int] = {}
+    for _cid, doc_id, index in rows:
+        lowest[doc_id] = min(lowest.get(doc_id, 0), index)
+
+    update_sql = _adapt_sql("UPDATE chunks SET chunk_index = %s WHERE chunk_id = %s;", is_sqlite)
+    retired = 0
+    for cid, doc_id, index in sorted(rows):
+        if index >= 0 and in_manifest.get(cid) != index:
+            lowest[doc_id] -= 1
+            cur.execute(update_sql, (lowest[doc_id], cid))
+            retired += cid not in in_manifest
+    return retired
 
 
 # ── Persistence Engine with Transactional Safety ──────────────────────────────
@@ -514,6 +545,7 @@ def persist_manifest_to_postgres(
             "updated": 0,
             "skipped": 0,
             "failed": 0,
+            "retired": 0,
         },
         "validation_passed": False,
         "validation_errors": [],
@@ -644,7 +676,9 @@ def persist_manifest_to_postgres(
             )
             cur.execute(sec_upsert_sql_adapted, params)
 
-        # ── 4. Persist Chunks ─────────────────────────────────────────────────
+        # ── 4. Retire replaced chunks, then persist ────────────────────────────
+        result["chunks"]["retired"] = _retire_replaced_chunks(cur, docs, chunks, is_sqlite)
+
         chunk_upsert_sql = """
             INSERT INTO chunks (
                 chunk_id, document_id, section_id, industry, doc_type, chunk_type,
@@ -713,28 +747,18 @@ def persist_manifest_to_postgres(
             cur.execute(chunk_upsert_sql_adapted, params)
 
         # ── 5. Pre-Commit Reconciliation Validation ───────────────────────────
-        cur.execute("SELECT COUNT(*) FROM documents;")
-        db_doc_count = cur.fetchone()[0]
-
-        cur.execute("SELECT COUNT(*) FROM document_sections;")
-        db_sec_count = cur.fetchone()[0]
-
-        cur.execute("SELECT COUNT(*) FROM chunks;")
-        db_chunk_count = cur.fetchone()[0]
-
+        # Everything in the manifest must be in the database. Rows the manifest does not mention (a removed or skipped file, retired
+        # chunks) are allowed: this pipeline never deletes, so comparing totals would block every later run.
         errors = []
-        if db_doc_count != expected_docs_count:
-            errors.append(
-                f"Document count mismatch: DB has {db_doc_count}, expected {expected_docs_count}"
-            )
-        if db_sec_count != expected_sections_count:
-            errors.append(
-                f"Section count mismatch: DB has {db_sec_count}, expected {expected_sections_count}"
-            )
-        if db_chunk_count != expected_chunks_count:
-            errors.append(
-                f"Chunk count mismatch: DB has {db_chunk_count}, expected {expected_chunks_count}"
-            )
+        for label, sql, wanted in (
+            ("document", "SELECT document_id FROM documents;", {d["document_id"] for d in docs}),
+            ("section", "SELECT section_id FROM document_sections;", {s["section_id"] for s in sections}),
+            ("chunk", "SELECT chunk_id FROM chunks WHERE chunk_index >= 0;", {c["chunk_id"] for c in chunks}),
+        ):
+            cur.execute(sql)
+            missing = wanted - {row[0] for row in cur.fetchall()}
+            if missing:
+                errors.append(f"{len(missing)} {label}(s) missing from the database after writing, for example {sorted(missing)[0]}")
 
         if errors:
             result["status"] = "ROLLED_BACK"

@@ -6,7 +6,7 @@ Comprehensive tests for Google Drive integration:
 - State token generation, verification, expiration, and user binding
 - Database CRUD for user_drive_connections and user_drive_folders
 - Multi-user isolation (User A vs User B)
-- Folder resolution and deduplication (Econz Intelligence / Presentations, Documents, One-Slides)
+- Folder resolution and deduplication (Repository AI / Presentations, Documents, One-Slides)
 - Deliverable upload handling (PPTX, DOCX, ONE_SLIDE)
 - Error resilience (Drive disconnected, API errors)
 - FastAPI endpoints testing
@@ -256,7 +256,7 @@ def test_handle_oauth_callback_success(mock_ensure_folders, mock_get, mock_post)
 # ── 6. Folder Hierarchy Resolution & Upload Tests ─────────────────────────────
 
 def test_ensure_user_drive_folders():
-    """Test folder discovery and creation (Econz Intelligence root + subfolders)."""
+    """Test folder discovery and creation (Repository AI root + subfolders)."""
     uid = "user_folders_01"
     mock_service = MagicMock()
 
@@ -278,7 +278,7 @@ def test_ensure_user_drive_folders():
 
     folder_map = ensure_user_drive_folders(mock_service, uid)
 
-    assert folder_map["root"] == "fld_id_Econz_Intelligence"
+    assert folder_map["root"] == "fld_id_Repository_AI"
     assert folder_map["PRESENTATION"] == "fld_id_Presentations"
     assert folder_map["DOCUMENT"] == "fld_id_Documents"
     assert folder_map["ONE_SLIDE"] == "fld_id_One-Slides"

@@ -31,6 +31,12 @@ _cache: Dict[str, List[Dict[str, Any]]] = {}
 
 def reset_cache() -> None:
     _cache.clear()
+    # Also invalidate the dynamic industry list so the next query re-reads Qdrant.
+    try:
+        from src.retrieval.industry_loader import reset_cache as _reset_industries
+        _reset_industries()
+    except Exception:
+        pass
 
 
 def sections_of(doc_type: str) -> List[Dict[str, Any]]:

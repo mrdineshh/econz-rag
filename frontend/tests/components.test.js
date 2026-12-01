@@ -286,7 +286,7 @@ test('a knowledge-base answer shows the badge the server computed, and falls bac
 
 // ── Follow-up suggestions and the removed evidence panel ──────────────────────
 
-test('server suggestions are not drawn in the chat (the side panel owns them)', () => {
+test('server suggestions are not drawn in the chat (the drawer above the chat box owns them)', () => {
   const out = render(chatTurn({ response: { suggestions: [{ label: 'More on Quality', prompt: 'Tell me more about Quality' }] } }),
     { isLatest: true, onSelectPrompt: () => {} });
   assert.doesNotMatch(out, /Suggested next steps|More on Quality|Draft sales outreach email/);
@@ -328,13 +328,38 @@ test('the sidebar is only about conversations: no Google Drive block and no user
   assert.doesNotMatch(out, /Google Drive|Sign out|sidebar-footer|sidebar-drive/);
 });
 
-test('the right-hand panel folds away with an arrow, and a tab on the page edge brings it back', () => {
-  const open = R.html(h(R.ContextPanel, { turn: null, open: true, onClose: () => {}, onOpen: () => {} }));
-  assert.match(open, /class="icon-btn context-collapse"[^>]*aria-label="Collapse context panel"/);
-  assert.doesNotMatch(open, /context-reopen/);                                           // no tab while the panel is open
-  const closed = R.html(h(R.ContextPanel, { turn: null, open: false, onClose: () => {}, onOpen: () => {} }));
-  assert.match(closed, /class="context-reopen"[^>]*aria-label="Open context panel"/);
-  assert.doesNotMatch(R.html(h(R.ContextPanel, { turn: null, open: false, onClose: () => {} })), /context-reopen/);   // no way to open: no tab
+const sidebarProps = { sessions: [{ id: 's1', title: 'First chat', turns: [{ id: 1 }], turnCount: 1 }], activeSessionId: 's1', onNewChat: () => {}, onSelectSession: () => {}, onDeleteSession: () => {}, onRenameSession: () => {}, onToggle: () => {} };
+
+test('the sidebar folds with its own arrow, and the recent chats fold under their heading', () => {
+  const open = R.html(h(R.Sidebar, { ...sidebarProps, isOpen: true }));
+  assert.match(open, /class="sidebar-toggle"[^>]*aria-expanded="true"[^>]*aria-label="Collapse sidebar"/);
+  assert.match(open, /class="recent-toggle"[^>]*aria-expanded="true"/);
+  const rail = R.html(h(R.Sidebar, { ...sidebarProps, isOpen: false }));
+  assert.match(rail, /class="sidebar collapsed"/);
+  assert.match(rail, /aria-label="Open sidebar"/);                      // the way back stays on screen
+});
+
+test('follow-up questions: at most four, folded to a tab at the right edge, with a count until they are looked at', () => {
+  const turn = { response: { suggestions: [1, 2, 3, 4, 5, 6].map((n) => ({ label: `L${n}`, prompt: `Question ${n}?` })) } };
+  assert.deepEqual(R.questionsOf(turn), ['Question 1?', 'Question 2?', 'Question 3?', 'Question 4?']);
+  assert.deepEqual(R.questionsOf(null), []);
+  const closed = R.html(h(R.SuggestionDrawer, { questions: R.questionsOf(turn) }));
+  assert.match(closed, /class="suggest-tab"/);
+  assert.match(closed, /Suggested questions/);
+  assert.match(closed, /class="suggest-badge" aria-label="4 new">4</);
+  assert.doesNotMatch(closed, /Question 1\?/);                          // folded until asked for
+  const open = R.html(h(R.SuggestionDrawer, { questions: R.questionsOf(turn), defaultOpen: true }));
+  assert.match(open, /<aside class="suggest" aria-label="Suggested questions">/);
+  assert.equal((open.match(/class="suggest-item"/g) || []).length, 4);
+  assert.doesNotMatch(open, /L1|Sources|Evidence/);                      // questions only
+});
+
+test('while an answer is prepared the tab shows it is working; with nothing to offer it is not there', () => {
+  const busy = R.html(h(R.SuggestionDrawer, { questions: [], busy: true }));
+  assert.match(busy, /Finding follow-up questions/);
+  assert.match(busy, /suggest-pulse/);
+  assert.match(R.html(h(R.SuggestionDrawer, { questions: [], busy: true, defaultOpen: true })), /suggest-wait/);
+  assert.equal(R.html(h(R.SuggestionDrawer, { questions: [] })), '');
 });
 
 test('the conversation list shows the short names it is given, one line each, with the open one marked', () => {
@@ -348,40 +373,40 @@ test('the conversation list shows the short names it is given, one line each, wi
   assert.equal((out.match(/class="history-item-text"/g) || []).length, 2);              // the text is a single clipped line (ellipsis in the stylesheet)
 });
 
-test('the top bar has a profile button on the right (and still works without a user)', () => {
-  const props = { activeSession: { id: 's', title: 'My chat' }, onToggleSidebar: () => {}, onRenameSession: () => {} };
-  const withProfile = R.html(h(R.TopBar, { ...props, user: { displayName: 'Vaishnavi N', email: 'v@econz.net' }, driveConnected: true, onOpenProfile: () => {}, onToggleContext: () => {} }));
+test('the account button sits at the foot of the sidebar (and the sidebar still works without a user)', () => {
+  const withProfile = R.html(h(R.Sidebar, { ...sidebarProps, isOpen: true, user: { displayName: 'Vaishnavi N', email: 'v@econz.net' }, driveConnected: true, onOpenProfile: () => {} }));
   assert.match(withProfile, /id="profile-btn"/);
   assert.match(withProfile, /Open profile/);
   assert.match(withProfile, /Vaishnavi N/);
-  assert.doesNotMatch(withProfile, /context-toggle|Show context and sources/);          // the right-hand panel has its own arrow and edge tab now
-  assert.doesNotMatch(R.html(h(R.TopBar, props)), /profile-btn/);
+  assert.ok(withProfile.indexOf('history-list') < withProfile.indexOf('id="profile-btn"'));
+  assert.doesNotMatch(R.html(h(R.Sidebar, { ...sidebarProps, isOpen: true })), /profile-btn/);
+  assert.doesNotMatch(R.html(h(R.TopBar, { activeSession: { id: 's', title: 'My chat' }, onToggleSidebar: () => {}, onRenameSession: () => {} })), /profile-btn/);
 });
 
-test('the profile page holds the account, Google Drive and sign out', () => {
-  const base = { open: true, user: { displayName: 'Vaishnavi N', email: 'v@econz.net' }, conversationCount: 4, onClose: () => {}, onConnectDrive: () => {}, onDisconnectDrive: () => {}, onLogout: () => {} };
-  const off = R.html(h(R.ProfilePanel, { ...base, driveStatus: { connected: false } }));
-  assert.match(off, /role="dialog"/);
+const profilePage = (props = {}) => R.html(h(R.ProfilePage, { open: true, user: { displayName: 'Vaishnavi N', email: 'v@econz.net' }, driveStatus: { connected: false }, conversationCount: 4, ...props }));
+
+test('the profile page holds the account, role, theme, Google Drive and sign out', () => {
+  const off = profilePage({ role: 'Account Executive', theme: 'dark' });
+  assert.match(off, /aria-label="Profile"/);
   assert.match(off, /Vaishnavi N/);
   assert.match(off, /v@econz\.net/);
+  assert.match(off, /value="Account Executive"/);
+  assert.match(off, /class="is-on" aria-pressed="true"[^>]*>(<svg[\s\S]*?<\/svg>)? Dark</);
   assert.match(off, /Not connected/);
   assert.match(off, />Connect Google Drive</);
-  assert.doesNotMatch(off, /Disconnect Google Drive/);
   assert.match(off, /Sign out/);
-  assert.match(off, />4</);                                               // conversation count
-
-  const on = R.html(h(R.ProfilePanel, { ...base, driveStatus: { connected: true, google_account_email: 'drive@econz.net' } }));
-  assert.match(on, /Connected/);
+  assert.match(off, />4</);
+  const on = profilePage({ driveStatus: { connected: true, google_account_email: 'drive@econz.net' } });
   assert.match(on, /drive@econz\.net/);
   assert.match(on, /Disconnect Google Drive/);
-  assert.doesNotMatch(on, />Connect Google Drive</);
-
-  assert.equal(R.html(h(R.ProfilePanel, { ...base, open: false, driveStatus: { connected: false } })), '');   // closed = nothing rendered
+  assert.equal(profilePage({ open: false }), '');
 });
 
-test('the welcome screen keeps all four starting points under the new orb header', () => {
+test('the welcome screen keeps all four starting points under the logo mark, with no badge or extra sparkle', () => {
   const out = R.html(h(R.EmptyState, { onSelectPrompt: () => {} }));
-  assert.match(out, /empty-state-orb/);
+  assert.match(out, /class="brand-svg brand-mark empty-state-mark"/);
+  assert.equal((out.match(/class="brand-accent"/g) || []).length, 1);          // one sparkle: the logo's own
+  assert.doesNotMatch(out, /empty-state-(orb|badge)|badge-sparkle/);
   for (const id of ['start-usecases', 'start-pitch', 'start-email', 'start-deck']) assert.match(out, new RegExp(id));
 });
 
@@ -487,14 +512,14 @@ test('Enter sends the message; Shift+Enter, and Enter while composing text, do n
 test('the sign-in page is split: a short explanation on the left, the sign-in box on the right', () => {
   const out = R.html(h(R.AuthGate, { onLogin: () => {} }));
   assert.match(out, /id="google-login-btn"/);                                   // signing in is still the main action
-  assert.match(out, /<aside[^>]*aria-label="About Econz Intelligence"/);        // the explanation is its own labelled region
+  assert.match(out, /<aside[^>]*aria-label="About Repository AI"/);        // the explanation is its own labelled region
   assert.match(out, /<main[^>]*class="login-side"/);                            // and the sign-in box is the main content
-  assert.match(out, /<h1[^>]*>Econz Intelligence<\/h1>/);
+  assert.match(out, /<h1[^>]*>Sign in to Repository AI<\/h1>/);
   assert.match(out, /What it does/);
   assert.match(out, /How it helps/);
   assert.equal((out.match(/class="login-benefit"/g) || []).length, 4);          // kept to four short points
   assert.doesNotMatch(out, /How it works|login-step/);                          // no long step-by-step section
-  for (const point of [/Find the right use case/, /customer&#x27;s file/, /Create sales material/, /See the source/]) {
+  for (const point of [/Find the right use case/, /customer&#x27;s file/, /Create sales material/, /Stay grounded/]) {
     assert.match(out, point);
   }
   // left to right: the explanation comes first in the page, the sign-in box second
@@ -503,7 +528,7 @@ test('the sign-in page is split: a short explanation on the left, the sign-in bo
 
 test('the sign-in page shows the logo and who to ask for help, and no sample answer', () => {
   const out = R.html(h(R.AuthGate, { onLogin: () => {} }));
-  assert.match(out, /<img src="\/econz-logo\.png" alt="Econz"/);
+  assert.match(out, /<svg class="brand-svg brand-lockup login-logo"[^>]*aria-label="Repository AI\. Knowledge\. Smarter\. Together\."/);
   assert.doesNotMatch(out, /Illustrative example|login-example/);               // the explanation stays minimal
   assert.match(out, /Trouble signing in\? Contact your administrator\./);
   assert.doesNotMatch(out, /role="alert"/);                                     // no error unless there is one
@@ -522,8 +547,8 @@ test('while signing in the button says so and cannot be pressed again', () => {
 });
 
 test('a sign-in problem is shown on the card as an alert, in plain words', () => {
-  const out = R.html(h(R.AuthGate, { onLogin: () => {}, error: 'Please sign in with your Econz account (@econz.net).' }));
-  assert.match(out, /<p class="login-error" role="alert">Please sign in with your Econz account \(@econz\.net\)\.<\/p>/);
+  const out = R.html(h(R.AuthGate, { onLogin: () => {}, error: 'Please sign in with your work account (@econz.net).' }));
+  assert.match(out, /<p class="login-error" role="alert">Please sign in with your work account \(@econz\.net\)\.<\/p>/);
 });
 
 test('a deliverable built on ideas or the user\'s own file shows the proposal notice; an ordinary one does not', () => {
@@ -586,54 +611,63 @@ test('the ingestion page renders closed as nothing and open as a page in the mai
 
 // ── Admin / User tag, and the administrator's tools in the profile ───────────────────────────────────────────────────────────
 
-const profile = (props = {}) => R.html(h(R.ProfilePanel, { open: true, user: { displayName: 'Asha', email: 'asha@econz.net' }, driveStatus: { connected: false }, ...props }));
+const menu = (props = {}) => R.html(h(R.UserMenu, { user: { displayName: 'Asha', email: 'asha@econz.net' }, ...props }));
 
-test('the profile tags a standard account as a User and shows no administrator tools', () => {
-  const out = profile();
-  assert.match(out, /role-tag role-tag--user/);
-  assert.match(out, />\s*User\s*</);
-  assert.doesNotMatch(out, /Use case requests|Knowledge ingestion|aria-label="Administrator"/);
+test('the account menu points to the profile and requests; only an administrator gets the console', () => {
+  const user = menu();
+  for (const item of ['Profile', 'My requests', 'Light', 'Dark', 'System', 'Sign out']) assert.match(user, new RegExp(item));
+  assert.doesNotMatch(user, /Admin console/);
+  assert.match(menu({ isAdmin: true, adminWaiting: 3 }), /Admin console[\s\S]*class="menu-badge">3</);
+  assert.match(menu({ isAdmin: false }), /role="menu"/);
 });
 
-test('the profile tags an administrator and lists the three tools with what is waiting', () => {
-  const out = profile({ isAdmin: true, openRequests: 3, openBugs: 2, ingestion: { running: false, candidate_ready: true, unseen: 2 },
-    onOpenRequests: () => {}, onOpenIngestion: () => {}, onOpenBugs: () => {} });
-  assert.match(out, /Bug reports/);
-  assert.match(out, /aria-label="2 open"/);
-  assert.match(out, /role-tag role-tag--admin/);
-  assert.match(out, /aria-label="Administrator"/);
-  assert.match(out, /Use case requests/);
-  assert.match(out, /aria-label="3 waiting"/);
-  assert.match(out, /Knowledge ingestion/);
-  assert.match(out, /Ready to go live/);
+test('the account page tags a standard account as a User and an administrator as Admin', () => {
+  assert.match(profilePage(), /role-tag role-tag--user/);
+  assert.match(profilePage({ isAdmin: true }), /role-tag role-tag--admin/);
 });
 
-test('the profile lists the person\'s own requests with what the team did, and marks a new answer', () => {
+test('my requests shows how each one was logged, whether it was added, the team note, and marks a new answer', () => {
   const mine = [
-    { id: 1, request: 'Hospital waiting times', status: 'handled', note: 'Added under Healthcare.' },
-    { id: 2, request: 'Warehouse routes', status: 'open', note: '' },
+    { id: 1, request: 'Hospital waiting times', status: 'handled', note: 'Added under Healthcare.', source: 'automatic' },
+    { id: 2, request: 'Warehouse routes', status: 'open', note: '', source: 'sent' },
   ];
-  const out = profile({ myRequests: mine, seenRequests: [] });
+  const out = profilePage({ tab: 'requests', myRequests: mine, seenRequests: [] });
   assert.match(out, /aria-label="Your requests"/);
-  assert.match(out, /Hospital waiting times/);
-  assert.match(out, /pill--on">Handled</);
+  assert.match(out, /Logged automatically/);
+  assert.match(out, /Sent by you/);
+  assert.match(out, /pill--on">Added to library</);
   assert.match(out, /Added under Healthcare\./);
   assert.match(out, /pill--off">Waiting</);
   assert.match(out, /my-request-new">New</);
-  assert.doesNotMatch(profile({ myRequests: mine, seenRequests: [1] }), /my-request-new/);        // seen once, no longer new
-  assert.doesNotMatch(profile({ myRequests: [] }), /Your requests/);                                // nothing asked, no section
+  assert.doesNotMatch(profilePage({ tab: 'requests', myRequests: mine, seenRequests: [1] }), /my-request-new/);
+  assert.match(profilePage({ tab: 'requests', myRequests: [] }), /logged here automatically/);
+  assert.match(profilePage({ tab: 'requests', onSubmitRequest: () => {} }), /Ask for a use case/);
 });
 
-test('the administrator rows show no pill when nothing is waiting', () => {
-  const out = profile({ isAdmin: true, openRequests: 0, ingestion: { running: false, candidate_ready: false, unseen: 0 } });
-  assert.match(out, /Use case requests/);
-  assert.doesNotMatch(out, /waiting|Ready to go live|finished|Running/);
+test('the console has three tabs with what is waiting, and none when nothing is', () => {
+  const busy = R.html(h(R.ConsoleTabs, { tab: 'requests', onTab: () => {}, openRequests: 3, openBugs: 2, ingestion: { candidate_ready: true } }));
+  assert.match(busy, /Knowledge[\s\S]*Ready to publish/);
+  assert.match(busy, /aria-label="3 waiting"/);
+  assert.match(busy, /aria-label="2 open"/);
+  assert.match(busy, /aria-selected="true" class="is-on"[^>]*>[\s\S]*?Requests/);
+  assert.doesNotMatch(R.html(h(R.ConsoleTabs, { tab: 'bugs', onTab: () => {} })), /tab-count/);
 });
 
-test('the side panel has ONE bug-report entry, the same for users and administrators, and none of the administrator tools', () => {
-  const out = R.html(h(R.ContextPanel, { turn: null, open: true, onClose: () => {} }));
-  assert.equal((out.match(/context-row-title">Report a bug</g) || []).length, 1);     // one visible row (it was a second, "Bug reports", for an administrator)
-  assert.doesNotMatch(out, /Bug reports|Use case requests|Knowledge ingestion|Administrator/);
+test('the sidebar has ONE bug-report entry, the same for users and administrators, and no administrator tools', () => {
+  const out = R.html(h(R.Sidebar, { ...sidebarProps, isOpen: true }));
+  assert.equal((out.match(/side-pill-label">Report a bug</g) || []).length, 1);
+  assert.doesNotMatch(out, /role="dialog"/);                                      // the form is a pop-up, closed until asked for
+  assert.doesNotMatch(out, /Bug reports|Admin console|Administrator|Google Drive|Sign out/);
+});
+
+test('"Report a bug" opens as a pop-up with the description, screenshots, Cancel and Send', () => {
+  const out = R.html(h(R.BugReport, { defaultOpen: true }));
+  assert.match(out, /class="modal-backdrop"/);
+  assert.match(out, /role="dialog" aria-modal="true" aria-labelledby="bug-title"/);
+  assert.match(out, /What went wrong\?/);
+  assert.match(out, /Add screenshot/);
+  assert.match(out, />Cancel</);
+  assert.match(out, />Send report</);
 });
 
 test('the three administrator tools are pages in the main area, closed as nothing', () => {
@@ -669,12 +703,29 @@ test('the two list pages have tabs with counts, a search box, a filter and a fri
   assert.match(bar, /aria-label="Refresh"/);
 });
 
+test('the sidebar carries the full logo and the mark for when it is folded, both naming the app', () => {
+  for (const isOpen of [true, false]) {
+    const out = R.html(h(R.Sidebar, { ...sidebarProps, isOpen }));
+    assert.match(out, /<svg class="brand-svg brand-logo brand-full"[^>]*role="img" aria-label="Repository AI"/);
+    assert.match(out, /<svg class="brand-svg brand-mark brand-compact"[^>]*role="img" aria-label="Repository AI"/);
+    assert.doesNotMatch(out, /Econz/);
+  }
+});
+
+test('an answer is signed with the logo mark and the new name', () => {
+  const out = render(chatTurn({}));
+  assert.match(out, /class="brand-svg brand-mark assistant-avatar"[^>]*aria-hidden="true"/);
+  assert.match(out, /<span class="assistant-name">Repository AI<\/span>/);
+});
+
 test('the profile button carries its own alert dot for the tools that moved into it', () => {
-  const props = { activeSession: { id: 's', title: 'My chat' }, onToggleSidebar: () => {}, onRenameSession: () => {}, user: { displayName: 'A', email: 'a@econz.net' }, onOpenProfile: () => {}, onToggleContext: () => {} };
-  const withAlert = R.html(h(R.TopBar, { ...props, profileAlertCount: 4, alertCount: 0 }));
+  const props = { ...sidebarProps, isOpen: true, user: { displayName: 'A', email: 'a@econz.net' }, onOpenProfile: () => {} };
+  const withAlert = R.html(h(R.Sidebar, { ...props, profileAlertCount: 4 }));
   assert.match(withAlert, /Open profile \(4 waiting for you\)/);
   assert.match(withAlert, /profile-btn[\s\S]*alert-dot/);
-  assert.doesNotMatch(R.html(h(R.TopBar, { ...props })), /alert-dot/);                                      // nothing waiting: no dot
+  assert.doesNotMatch(R.html(h(R.Sidebar, props)), /alert-dot/);                                            // nothing waiting: no dot
+  const bar = { activeSession: { id: 's', title: 'My chat' }, onToggleSidebar: () => {}, onRenameSession: () => {} };
+  assert.match(R.html(h(R.TopBar, { ...bar, alert: true })), /alert-dot/);                                  // seen even while the sidebar is away
 });
 
 // ── The mascot: Concept B, the Insight Buddy ─────────────────────────────────────────────────────────────────────────────────
@@ -690,10 +741,10 @@ test('the mascot is the Insight Buddy: a floating bar chart beside its visor and
   }
 });
 
-test('the four looks differ: open eyes, arched eyes with thinking dots, a sound wave, and happy eyes with a sparkle', () => {
+test('the four looks differ: open eyes, arched eyes with thinking dots, a sound wave, and happy eyes with a tick', () => {
   const idle = mascot({ mood: 'idle' });
   assert.match(idle, /robot-face-idle/);
-  assert.doesNotMatch(idle, /robot-think-dots|robot-wavebar|robot-success-spark/);
+  assert.doesNotMatch(idle, /robot-think-dots|robot-wavebar|robot-success-tick/);
   const thinking = mascot({ mood: 'search' });
   assert.match(thinking, /robot-face-thinking/);
   assert.match(thinking, /robot-think-dots/);
@@ -701,7 +752,7 @@ test('the four looks differ: open eyes, arched eyes with thinking dots, a sound 
   assert.equal((generating.match(/class="robot-wavebar"/g) || []).length, 5);
   const success = mascot({ mood: 'idle', celebrate: true });
   assert.match(success, /robot-face-success/);
-  assert.match(success, /robot-success-spark/);
+  assert.match(success, /robot-success-tick/);
 });
 
 test('the mascot is a button with a plain label and gradients that are unique per copy', () => {

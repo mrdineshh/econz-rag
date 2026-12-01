@@ -32,7 +32,7 @@ from tests.test_capability_ideas import PLAN, REQUEST, _fake_model, _search
 def test_a_bare_greeting_is_understood_without_the_model(monkeypatch, mode):
     monkeypatch.setenv("UNDERSTANDING_MODE", mode)
     result = qua.understand_query("hi there")
-    assert result.category == qua.QueryCategory.CHAT and result.source == "small_talk" and "Econz Intelligence" in result.chat_response
+    assert result.category == qua.QueryCategory.CHAT and result.source == "small_talk" and "Repository AI" in result.chat_response
 
 
 def test_a_whole_turn_of_small_talk_makes_no_model_call(monkeypatch):

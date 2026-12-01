@@ -24,4 +24,5 @@ export const setRequestStatus = offline;
 export const fetchAdminBugs = offline;
 export const fetchBugImageUrl = offline;
 export const setBugStatus = offline;
+export const saveProfile = offline;
 export const fetchMyRequests = async () => ({ requests: [] });

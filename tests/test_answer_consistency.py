@@ -263,23 +263,14 @@ def _ask(server, monkeypatch, conv):
     return res.json()
 
 
-def test_a_list_answer_always_names_every_retrieved_document(server_module, monkeypatch):
+def test_a_list_answer_never_lists_source_documents_under_it(server_module, monkeypatch):
     items = _evidence(4)
     body = _ask(server_module, monkeypatch, _conv("list all the use cases on manufacturing industry.", ["c1"], items))
     md = body["response"]["user_facing"]["formatted_markdown"]
-    assert "### Also in the knowledge base" in md
-    for title in ("Use Case 2 Title", "Use Case 3 Title", "Use Case 4 Title"):    # not cited by the model
-        assert f"- {title}" in md
-    assert "- Use Case 1 Title" not in md                                          # already covered, not repeated
-    assert [e["chunk_id"] for e in body["evidence_drawer"]] == ["c1"]              # drawer = cited only
-
-
-def test_the_same_request_in_other_words_gets_the_same_guarantee(server_module, monkeypatch):
-    items = _evidence(3)
-    a = _ask(server_module, monkeypatch, _conv("give me the use cases on manufacturing industry", ["c1"], items))
-    b = _ask(server_module, monkeypatch, _conv("list all the use cases on manufacturing industry.", ["c1"], items))
-    tail = lambda body: body["response"]["user_facing"]["formatted_markdown"].split("### Also in the knowledge base")[-1]
-    assert tail(a) == tail(b) and "Use Case 2 Title" in tail(a)
+    assert "Also in the knowledge base" not in md
+    for title in ("Use Case 2 Title", "Use Case 3 Title", "Use Case 4 Title"):             # retrieved, not part of the answer
+        assert f"- {title}" not in md
+    assert [e["chunk_id"] for e in body["evidence_drawer"]] == ["c1"]                      # drawer = cited only
 
 
 def test_no_appendix_for_questions_that_are_not_list_requests(server_module, monkeypatch):

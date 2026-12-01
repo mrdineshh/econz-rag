@@ -6,7 +6,7 @@ Manages:
   - OAuth 2.0 Web Authorization flow (offline access with refresh tokens)
   - Token encryption at rest using Fernet
   - Dynamic discovery and creation of application folders in the user's My Drive:
-      Econz Intelligence/
+      Repository AI/
         ├── Presentations/
         ├── Documents/
         └── One-Slides/
@@ -48,7 +48,7 @@ DRIVE_SCOPES = [
     "https://www.googleapis.com/auth/userinfo.email",
 ]
 
-DEFAULT_ROOT_FOLDER = "Econz Intelligence"
+DEFAULT_ROOT_FOLDER = "Repository AI"
 FOLDER_TYPE_MAP = {
     "PRESENTATION": "Presentations",
     "DOCUMENT": "Documents",
@@ -469,7 +469,7 @@ def _find_or_create_folder(
 def ensure_user_drive_folders(service, application_user_id: str) -> dict[str, str]:
     """
     Ensure the application folder hierarchy exists in the user's Google Drive:
-      Econz Intelligence/
+      Repository AI/
         ├── Presentations/
         ├── Documents/
         └── One-Slides/
@@ -480,7 +480,7 @@ def ensure_user_drive_folders(service, application_user_id: str) -> dict[str, st
     cached = get_user_drive_folders(application_user_id)
     folder_map: dict[str, str] = {}
 
-    # 1. Root folder: Econz Intelligence
+    # 1. Root folder (a folder already stored for this person is kept, whatever it was first named)
     root_id = None
     if "root" in cached:
         cand_id = cached["root"]["drive_folder_id"]

@@ -280,6 +280,7 @@ def fetch_chunks_from_postgres(conn: Any) -> List[Dict[str, Any]]:
                 source_uri, source_relative_path, content_hash, chunk_content_hash,
                 source_start_line, source_end_line, content
             FROM chunks
+            WHERE chunk_index >= 0
             ORDER BY document_id, chunk_index;
         """)
         rows = cur.fetchall()
@@ -369,6 +370,16 @@ def fetch_existing_qdrant_points(client: QdrantClient, collection_name: str) -> 
     return existing_points
 
 
+def fetch_retired_chunk_ids(conn: Any) -> Set[str]:
+    """Chunks that a replaced file no longer contains (marked with a negative chunk_index by Phase 3)."""
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT chunk_id FROM chunks WHERE chunk_index < 0;")
+        return {row[0] for row in cur.fetchall()}
+    finally:
+        cur.close()
+
+
 # ── Indexing & Reconciliation Engine ──────────────────────────────────────────
 
 def index_chunks_to_qdrant(
@@ -411,9 +422,12 @@ def index_chunks_to_qdrant(
 
     # 4. Detect stale points (points in Qdrant whose chunk_id is NOT in PostgreSQL)
     pg_chunk_ids: Set[str] = {c["chunk_id"] for c in pg_chunks}
+    # Points of retired chunks are removed from this index (a copy, when run by ingest_all): the text they point to was replaced.
+    retired_ids = fetch_retired_chunk_ids(conn)
+    retired_point_ids = [pt["point_id"] for cid, pt in existing_qdrant.items() if cid in retired_ids]
     stale_points: List[Dict[str, Any]] = []
     for cid, pt in existing_qdrant.items():
-        if cid not in pg_chunk_ids:
+        if cid not in pg_chunk_ids and cid not in retired_ids:
             stale_points.append({"chunk_id": cid, "point_id": pt["point_id"]})
 
     # 5. Classify operations (inserted, updated, skipped)
@@ -450,6 +464,7 @@ def index_chunks_to_qdrant(
         "points_updated": 0,
         "points_skipped": len(skipped_chunks),
         "points_failed": 0,
+        "points_retired": 0,
         "stale_points_count": len(stale_points),
         "stale_points": stale_points,
         "validation_passed": False,
@@ -537,6 +552,11 @@ def index_chunks_to_qdrant(
         for start_idx in range(0, len(points_to_upsert), upsert_batch_size):
             pts_batch = points_to_upsert[start_idx : start_idx + upsert_batch_size]
             qdrant_client.upsert(collection_name=target_collection, points=pts_batch)
+
+    # Only after every new vector is in: a failed embedding returns above and removes nothing.
+    if not dry_run and retired_point_ids:
+        qdrant_client.delete(collection_name=target_collection, points_selector=retired_point_ids)
+        result["points_retired"] = len(retired_point_ids)
 
     # 8. Count Reconciliation & Final Validation
     final_count = qdrant_client.count(collection_name=target_collection).count

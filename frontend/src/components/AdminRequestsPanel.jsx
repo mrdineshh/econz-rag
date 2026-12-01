@@ -15,7 +15,7 @@ import { REQUEST_TYPES, filterRequests } from '../lib/adminPage.js';
 
 const TABS = [
   { key: 'open', label: 'Waiting' },
-  { key: 'handled', label: 'Handled' },
+  { key: 'handled', label: 'Added' },
   { key: 'all', label: 'All' },
 ];
 
@@ -48,7 +48,7 @@ function RequestCard({ item, onChanged, showToast }) {
     setBusy(true);
     try {
       await setRequestStatus(item.id, handled ? 'open' : 'handled', note.trim());
-      showToast?.(handled ? 'Request reopened' : 'Request marked handled');
+      showToast?.(handled ? 'Request reopened' : 'Marked as added to the library');
       onChanged();
     } catch (err) {
       showToast?.(err.message || 'Could not update the request.', 5000);
@@ -62,10 +62,10 @@ function RequestCard({ item, onChanged, showToast }) {
       <div className="admin-bug-head">
         <span className="admin-bug-who" title={item.user_email}>{whoIsWaiting(item)}</span>
         <span className="admin-bug-when">{formatWhen(item.last_asked_at || item.created_at)}</span>
-        <span className={`pill ${handled ? 'pill--on' : 'pill--off'}`}>{handled ? 'Handled' : 'Waiting'}</span>
+        <span className={`pill ${handled ? 'pill--on' : 'pill--off'}`}>{handled ? 'Added to library' : 'Waiting'}</span>
       </div>
 
-      <p className="admin-req-label">{handled ? 'Asked for a use case on:' : 'Is waiting for a use case on:'}</p>
+      <p className="admin-req-label">{handled ? 'Asked for:' : 'Is waiting for:'}</p>
       <p className="admin-bug-text admin-req-text">{item.request}</p>
 
       {item.material_brief && (
@@ -89,7 +89,7 @@ function RequestCard({ item, onChanged, showToast }) {
       </p>
 
       {handled && item.handled_by && (
-        <p className="admin-bug-resolved">Handled by {item.handled_by}{item.handled_at ? `, ${formatWhen(item.handled_at)}` : ''}</p>
+        <p className="admin-bug-resolved">Added by {item.handled_by}{item.handled_at ? `, ${formatWhen(item.handled_at)}` : ''}</p>
       )}
 
       <div className="admin-bug-actions">
@@ -98,12 +98,12 @@ function RequestCard({ item, onChanged, showToast }) {
         )}
         <input
           type="text" className="admin-note" value={note} maxLength={1000}
-          placeholder={handled ? 'Note (optional)' : 'Note, e.g. the use case you wrote (optional)'}
+          placeholder={handled ? 'Information for the requester' : 'Add information for the requester, e.g. which document you added'}
           onChange={(e) => setNote(e.target.value)}
           aria-label={`Note for request ${item.id}`}
         />
         <button type="button" className={`btn-pill${handled ? '' : ' btn-pill--primary'}`} onClick={change} disabled={busy}>
-          {handled ? 'Reopen' : 'Mark handled'}
+          {handled ? 'Reopen' : 'Mark as added to library'}
         </button>
       </div>
     </li>
@@ -166,7 +166,7 @@ export function AdminRequestsPanel({ open, onClose, onCountsChange, showToast })
             title={tab === 'open' ? 'No pending use case requests' : 'Nothing here yet'}
             text={tab === 'open'
               ? 'A request appears here when someone asks for a use case the library does not have, with a short brief of any file they attached.'
-              : 'Requests you have handled will be listed here.'}
+              : 'Requests you marked as added will be listed here.'}
           />
         ) : shown.length === 0 ? (
           <PageEmpty kind="inbox" title="No request matches" text="Try a different word, or clear the filter." />

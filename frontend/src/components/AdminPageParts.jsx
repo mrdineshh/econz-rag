@@ -48,7 +48,6 @@ function Art({ kind }) {
             <ellipse cx="80" cy="64" rx="10" ry="13" fill="var(--white)" />
             <path d="M72 52a8 8 0 0 1 16 0M70 62H58m44 0H90M72 72l-9 6m33-6 9 6M80 52v25M72 58l-8-7m32 7 8-7" />
           </g>
-          <g stroke="var(--teal-500)" strokeWidth="2.4" strokeLinecap="round"><path d="M32 40l-9-3M30 56H19M32 72l-9 3M128 40l9-3M130 56h11M128 72l9 3" /></g>
         </>
       ) : (
         <>
@@ -56,8 +55,7 @@ function Art({ kind }) {
           <rect x="46" y="22" width="52" height="64" rx="5" fill="var(--white)" stroke="var(--navy-700)" strokeWidth="2.4" />
           <g stroke="var(--illus-line)" strokeWidth="3" strokeLinecap="round"><path d="M55 36h34M55 46h34M55 56h22" /></g>
           <circle cx="104" cy="82" r="17" fill="var(--teal-500)" />
-          <path d="M104 72l2.6 7.4 7.4 2.6-7.4 2.6L104 92l-2.6-7.4-7.4-2.6 7.4-2.6z" fill="var(--white)" />
-          <g stroke="var(--teal-500)" strokeWidth="2.4" strokeLinecap="round"><path d="M30 24l7 6M22 40h9M128 26l-7 6M136 44h-9" /></g>
+          <path d="m96.5 82.5 5.2 5.2 9.8-10.4" fill="none" stroke="var(--white)" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round" />
         </>
       )}
     </svg>

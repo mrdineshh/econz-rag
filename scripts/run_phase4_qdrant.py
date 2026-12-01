@@ -115,6 +115,7 @@ def main():
         print(f"  Points Updated         : {result.get('points_updated')}")
         print(f"  Points Skipped (Unchg) : {result.get('points_skipped')}")
         print(f"  Points Failed          : {result.get('points_failed')}")
+        print(f"  Points Retired         : {result.get('points_retired', 0)}")
         print(f"  Qdrant Points Final    : {result.get('qdrant_points_final')}")
         print(f"  Stale Points Detected  : {result.get('stale_points_count')}")
 

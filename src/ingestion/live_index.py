@@ -99,14 +99,39 @@ def _install(client: Any, path: Path) -> None:
     timer = threading.Timer(CLOSE_OLD_AFTER_S, _close_old)
     timer.daemon = True
     timer.start()
-    try:                                                    # what was cached about the old library is not true any more
+    _forget_library_caches()
+
+
+def _forget_library_caches() -> None:
+    """
+    Everything cached about the old library is dropped, so the very next question sees the published documents: the keyword index (it
+    only noticed a changed row COUNT, not changed text), the catalogue and industry list, the capability industries and the email
+    template list. The reranker needs nothing: it scores whatever search returns and learns nothing from the library.
+    """
+    def _keyword() -> None:
+        from src.retrieval import lexical
+        lexical.reset_cache()
+
+    def _catalog() -> None:
         from src.retrieval import library_catalog
         library_catalog.reset_cache()
-    except Exception:
-        pass
+
+    def _capabilities() -> None:
+        from src.retrieval import capability_retriever
+        capability_retriever._INDUSTRY_CACHE.update(industries=[], timestamp=0.0)
+
+    def _email_templates() -> None:
+        from src.retrieval import email_template_retriever
+        email_template_retriever._CACHED_MANIFEST = None
+
+    for forget in (_keyword, _catalog, _capabilities, _email_templates):
+        try:
+            forget()
+        except Exception as exc:
+            print(f"[live_index] a cache was not cleared ({type(exc).__name__}: {exc})")
 
 
-def _open_checked(path: Path, live_client: Any = None, require_at_least_live: bool = True) -> Any:
+def _open_checked(path: Path, live_client: Any = None, require_at_least_live: bool = True, retired: int = 0) -> Any:
     """Open a candidate folder and check it. Returns the open client; closes it and raises PromotionError when it is not usable."""
     from qdrant_client import QdrantClient
     existing = _OPEN.get(str(path))
@@ -122,9 +147,9 @@ def _open_checked(path: Path, live_client: Any = None, require_at_least_live: bo
             live = _stats(live_client)
             if new["dim"] != live["dim"]:
                 raise PromotionError(f"The vectors differ in size (candidate {new['dim']}, live {live['dim']}).")
-            if require_at_least_live and new["points"] < live["points"]:
-                raise PromotionError(f"The candidate has fewer points ({new['points']}) than the live index ({live['points']}); the "
-                                     "pipeline never deletes, so something is wrong. Nothing was changed.")
+            if require_at_least_live and new["points"] < live["points"] - retired:
+                raise PromotionError(f"The candidate has fewer points ({new['points']}) than the live index ({live['points']}) and only "
+                                     f"{retired} outdated section(s) were meant to go, so something is wrong. Nothing was changed.")
         return client
     except Exception:
         if existing is None:                                # a client this call opened is closed; one already in use is left alone
@@ -135,8 +160,11 @@ def _open_checked(path: Path, live_client: Any = None, require_at_least_live: bo
         raise
 
 
-def promote(run_id: str, state: Any, who: str = "") -> Dict[str, Any]:
-    """Make the index stored for `run_id` the live one. Raises PromotionError (nothing changed) when it cannot."""
+def promote(run_id: str, state: Any, who: str = "", retired: int = 0) -> Dict[str, Any]:
+    """
+    Make the index stored for `run_id` the live one. Raises PromotionError (nothing changed) when it cannot. `retired` is how many
+    points the run reported taking out because a replaced file no longer has them; the candidate may be smaller by that many.
+    """
     if (os.environ.get("QDRANT_URL") or "").strip():
         raise PromotionError("QDRANT_URL points at a remote Qdrant: a local index cannot be made live. Use that server.")
     if not run_id or "/" in run_id or ".." in run_id:
@@ -151,7 +179,7 @@ def promote(run_id: str, state: Any, who: str = "") -> Dict[str, Any]:
         except FileNotFoundError as exc:
             raise PromotionError(str(exc)) from exc
         try:
-            client = _open_checked(dest, get_shared_qdrant_client())
+            client = _open_checked(dest, get_shared_qdrant_client(), retired=retired)
         except PromotionError:
             shutil.rmtree(dest, ignore_errors=True)
             raise

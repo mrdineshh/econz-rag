@@ -335,6 +335,15 @@ def test_a_candidate_that_is_not_safe_is_refused_and_nothing_changes(serving):
     assert not (live_index.LIVE_ROOT / "small").exists()                             # a refused download is cleaned up
 
 
+def test_a_smaller_candidate_is_allowed_only_by_the_number_of_retired_points(serving):
+    s = serving                                                                      # 5 points are served
+    store_candidate(s, "too_small", 3)
+    with pytest.raises(live_index.PromotionError, match="fewer points"):
+        live_index.promote("too_small", s.state, retired=1)
+    store_candidate(s, "replaced", 3)
+    assert live_index.promote("replaced", s.state, retired=2)["points"] == 3 and points_served(s.qi) == 3
+
+
 def test_a_remote_qdrant_is_never_swapped(serving, monkeypatch):
     monkeypatch.setenv("QDRANT_URL", "http://qdrant.example:6333")
     with pytest.raises(live_index.PromotionError, match="remote"):

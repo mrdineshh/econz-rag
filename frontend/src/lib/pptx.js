@@ -1,11 +1,12 @@
 /**
  * src/lib/pptx.js
- * Intelligent PPTX and EML export helpers for Econz Intelligence.
+ * Intelligent PPTX and EML export helpers for Repository AI.
  * Produces polished, professional, visually coherent presentations
  * following the Workforce Intelligence consulting design language.
  */
 
 import { parseSummarySections, extractCitationIds, CITATION_REGEX } from './helpers.js';
+import { BRAND } from './brand.js';
 
 // ── Text Sanitization Helpers ──────────────────────────────────────────────────
 
@@ -260,8 +261,8 @@ export async function exportPPTX(slides, titleForFilename) {
   const PptxGenJS = (await import('pptxgenjs')).default;
   const prs = new PptxGenJS();
   prs.layout = 'LAYOUT_16x9'; // 10.0 x 5.625 inches
-  prs.author = 'Econz Intelligence';
-  prs.subject = titleForFilename || 'Econz Presentation';
+  prs.author = BRAND.name;
+  prs.subject = titleForFilename || `${BRAND.name} Presentation`;
 
   const COLOR = {
     bgSlide: 'FAFAF8',
@@ -577,13 +578,13 @@ export async function exportPPTX(slides, titleForFilename) {
       }));
       sld.addText(bulletObjs, { x: 0.85, y: 1.55, w: 8.3, h: 3.25 });
 
-      sld.addText(`Slide ${idx + 1} of ${slides.length}  ·  Econz Enterprise Intelligence`, {
+      sld.addText(`Slide ${idx + 1} of ${slides.length}  ·  ${BRAND.name}`, {
         x: 0.6, y: 5.20, w: 8.8, h: 0.25, fontSize: 8, italic: true, color: COLOR.footerText,
       });
     }
   });
 
-  const safeName = (titleForFilename || 'Econz_Presentation')
+  const safeName = (titleForFilename || 'Repository_AI_Presentation')
     .replace(/[^a-zA-Z0-9_\-\s]/g, '')
     .replace(/\s+/g, '_')
     .slice(0, 60);

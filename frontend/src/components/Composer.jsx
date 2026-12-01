@@ -1,6 +1,6 @@
 /**
  * src/components/Composer.jsx
- * Floating bottom composer bar for Econz Intelligence.
+ * Floating bottom composer bar for Repository AI.
  *
  * A multi-line box that grows with its text: Enter sends, Shift+Enter starts a new line.
  */
@@ -41,7 +41,7 @@ function StopIcon() {
 export function Composer({
   value, onChange, onSubmit, disabled, generating = false, onStop,
   attachments = [], onAttachFiles, onRemoveAttachment,
-  stage = '', stageLabel = '',
+  stage = '', stageLabel = '', above = null,
 }) {
   const inputRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -92,6 +92,7 @@ export function Composer({
   return (
     <div className="composer-container">
       <div className="composer-stage">
+      {above}
       <div
         className={`composer-card${dragging ? ' composer-card--drop' : ''}`}
         role="group"
@@ -158,7 +159,7 @@ export function Composer({
           className="composer-input"
           placeholder={attachments.length
             ? 'Say what to do with the attached files (or just send)…'
-            : 'Ask Econz anything: a use case, a pitch, an email...'}
+            : 'Ask anything: a use case, a pitch, an email...'}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={handleKeyDown}

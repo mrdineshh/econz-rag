@@ -1,11 +1,12 @@
 /**
  * src/components/BugReport.jsx
- * "Report a bug" in the Context panel: say what went wrong and add up to three screenshots (pick a file,
- * paste from the clipboard, or capture the screen). The administrator sees it, with the screenshots and
- * what the user was doing, in the bug list.
+ * "Report a bug" at the foot of the sidebar opens a pop-up: say what went wrong and add up to three screenshots (pick a file,
+ * paste from the clipboard, or capture the screen). Closing it keeps what was typed; Cancel clears it. The administrator sees the
+ * report, with the screenshots and what the user was doing, in the bug list.
  */
 
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Icon } from './Icon.jsx';
 import { submitBugReport } from '../lib/api.js';
 import { fileToBase64 } from '../lib/attachments.js';
@@ -39,8 +40,9 @@ async function captureScreen() {
   }
 }
 
-export function BugReport({ context = {}, showToast }) {
-  const [open, setOpen] = useState(false);
+export function BugReport({ context = {}, showToast, defaultOpen = false }) {
+  const [open, setOpen] = useState(defaultOpen);
+  const [capturing, setCapturing] = useState(false);     // the pop-up steps aside so it is not in the screenshot
   const [text, setText] = useState('');
   const [images, setImages] = useState([]);       // { id, name, size, preview, data_b64? }
   const [sending, setSending] = useState(false);
@@ -87,13 +89,23 @@ export function BugReport({ context = {}, showToast }) {
     if (files.length) { e.preventDefault(); addFiles(files); }
   };
 
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+
   const handleCapture = async () => {
     setError('');
+    setCapturing(true);
     try {
       addFiles([await captureScreen()]);
     } catch (err) {
       // the user closing the picker is not an error worth showing
       if (err?.name !== 'NotAllowedError' && err?.name !== 'AbortError') setError(err?.message || 'The screen could not be captured.');
+    } finally {
+      setCapturing(false);
     }
   };
 
@@ -123,22 +135,17 @@ export function BugReport({ context = {}, showToast }) {
     }
   };
 
-  return (
-    <section className="context-block bug-report" aria-label="Report a bug">
-      <h3 className="context-label">Something wrong?</h3>
-
-      {!open ? (
-        <>
-          <button type="button" className="context-row" onClick={() => { setOpen(true); setSent(false); }}>
-            <span className="context-row-lead">
-              <Icon name="bug" />
-              <span className="context-row-title">Report a bug</span>
-            </span>
-            <Icon name="chevronright" className="context-row-icon" />
-          </button>
-          {sent && <p className="bug-sent" role="status"><Icon name="check" /> Sent. Thank you, the team will take a look.</p>}
-        </>
-      ) : (
+  const dialog = (
+    <div className="modal-backdrop" style={capturing ? { visibility: 'hidden' } : undefined}
+      onMouseDown={(e) => { if (e.target === e.currentTarget) setOpen(false); }}>
+      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="bug-title">
+        <div className="modal-head">
+          <div>
+            <h2 className="modal-title" id="bug-title">Report a bug</h2>
+            <p className="modal-sub">Tell us what went wrong. A screenshot helps.</p>
+          </div>
+          <button type="button" className="icon-btn" onClick={() => setOpen(false)} aria-label="Close" title="Close"><Icon name="close" /></button>
+        </div>
         <form className="bug-form" onSubmit={(e) => { e.preventDefault(); handleSend(); }}>
           <label className="bug-field-label" htmlFor="bug-text">What went wrong?</label>
           <textarea
@@ -191,8 +198,19 @@ export function BugReport({ context = {}, showToast }) {
             </button>
           </div>
         </form>
-      )}
-    </section>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="bug-report">
+      <button type="button" className="side-pill" onClick={() => { setOpen(true); setSent(false); }} aria-haspopup="dialog" title="Report a bug">
+        <span className="side-pill-icon"><Icon name="bug" /></span>
+        <span className="side-pill-label">Report a bug</span>
+      </button>
+      {sent && <p className="bug-sent" role="status"><Icon name="check" /> Sent. Thank you.</p>}
+      {open && (typeof document === 'undefined' ? dialog : createPortal(dialog, document.body))}
+    </div>
   );
 }
 

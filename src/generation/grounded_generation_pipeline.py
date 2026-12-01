@@ -111,7 +111,7 @@ def _out_of_scope_response(
 # ── Chat response factory (greetings, conversational) ─────────────────────────
 
 _CHAT_SYSTEM_PROMPT = """\
-You are Econz Intelligence, an enterprise AI assistant for the Econz sales team powered by Google Cloud and Gemini.
+You are Repository AI, an enterprise AI assistant for the Econz sales team powered by Google Cloud and Gemini.
 You have memory of this conversation — refer to earlier messages naturally when relevant.
 Respond warmly and conversationally. Match the user's tone (brief question = brief answer).
 You can help with: exploring industry use cases, creating presentations (PPT),
@@ -345,7 +345,7 @@ def _chat_response(
             print(f"[grounded_generation_pipeline] Chat response failed: {exc}")
             # Graceful degradation — use prefill if available, else default message
             chat_text = prefill.strip() if prefill else (
-                "Hello! I'm Econz Intelligence, your enterprise AI assistant. "
+                "Hello! I'm Repository AI, your enterprise AI assistant. "
                 "I can help you explore industry use cases, create presentations, "
                 "draft sales emails, build pitch scripts, and generate documents. "
                 "What would you like to work on?"

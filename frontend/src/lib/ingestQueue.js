@@ -16,12 +16,12 @@ export function fileSize(bytes = 0) {
 
 export const STATUS_TEXT = {
   ready: 'Ready', storing: 'Working...', stored: 'Stored', 'needs-details': 'Needs details', 'needs-review': 'Needs review',
-  error: 'Problem', skipped: 'Skipped',
+  error: 'Problem', skipped: 'Skipped', live: 'Published',
 };
 
 /** The tone a status chip takes: ok | warn | bad | busy | muted. */
 export function statusTone(status) {
-  return { ready: 'ok', stored: 'ok', storing: 'busy', 'needs-details': 'warn', 'needs-review': 'warn', error: 'bad', skipped: 'muted' }[status] || 'muted';
+  return { ready: 'ok', stored: 'ok', storing: 'busy', 'needs-details': 'warn', 'needs-review': 'warn', error: 'bad', skipped: 'muted', live: 'ok' }[status] || 'muted';
 }
 
 /** One selected file. A file that can never be sent (wrong type, empty, too big) is a problem from the start, with the reason. */
@@ -46,6 +46,37 @@ export function addItems(items, files, nextId = 1) {
 export const patchItem = (items, id, patch) => items.map((i) => (i.id === id ? { ...i, ...patch } : i));
 export const removeItem = (items, id) => items.filter((i) => i.id !== id);
 export const nextReady = (items) => items.find((i) => i.status === 'ready') || null;
+
+/** Give every waiting file that has no industry yet the one chosen NOW, so changing the dropdown later cannot re-tag a queued file. */
+export const queueItems = (items, industry, replace = false) =>
+  items.map((i) => (i.status === 'ready' && !i.industry ? { ...i, industry, replace } : i));
+export const nextQueued = (items) => items.find((i) => i.status === 'ready' && i.industry) || null;
+
+/** A failed file can be tried again unless it can never be sent (wrong type, empty, too big). */
+export const canRetry = (item) => item.status === 'error' && !checkLocalFile(item.file);
+
+/**
+ * The header written for a file that has none, since there is no review step: the server's suggestions, with a safe value for anything it
+ * could not guess. Values already in a file's own header are never replaced by these (the server only adds what is missing).
+ */
+export function autoHeader(suggested = {}, filename = '', today = new Date().toISOString().slice(0, 10)) {
+  const fromName = String(filename).replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+  return {
+    title: suggested.title || fromName || 'Untitled document',
+    doc_type: suggested.doc_type || 'technical-overview',
+    primary_audience: suggested.primary_audience || 'Sales',
+    tags: Array.isArray(suggested.tags) ? suggested.tags.join(', ') : suggested.tags || '',
+    last_updated: suggested.last_updated || today,
+  };
+}
+
+/** What the old review screen would have flagged about a converted file, as notes on its row. Nothing for a clean conversion. */
+export function conversionNotes(draft = {}) {
+  const fidelity = draft.fidelity || {};
+  if (!fidelity.status || fidelity.status === 'ok') return [];
+  const reasons = fidelity.reasons || [];
+  return reasons.length ? reasons.map((r) => `Check before publishing: ${r}`) : ['Check before publishing: the conversion could not be verified.'];
+}
 
 /** "Clear all": everything except the file being worked on right now. */
 export function clearItems(items) {
@@ -93,7 +124,7 @@ export function changeRows(run) {
 
 /** The three steps and where each stands: [{ n, label, state: 'done' | 'active' | 'todo' }]. */
 export function stepStates({ items = [], status = null, stale = false } = {}) {
-  const labels = ['Add sources', 'Review & ingest', 'Publish'];
+  const labels = ['Add files', 'Update', 'Publish'];
   const counts = queueCounts(items);
   let current = 1;
   if (counts.stored > 0 || (reviewRun(status) && !stale)) current = 2;
@@ -119,10 +150,39 @@ export function activityRow(run) {
   const running = run.status === 'running';
   return {
     id: run.id,
-    title: `${run.mode === 'check' ? 'Preview' : 'Ingestion'} #${run.id}`,
+    title: `${run.mode === 'check' ? 'Preview' : 'Library update'} #${run.id}`,
     when: run.finished_at || run.started_at || '',
     tone: failed ? 'bad' : running ? 'muted' : 'ok',
     pill: failed ? 'Failed' : running ? 'Running' : run.mode === 'check' ? 'Preview' : 'Success',
     text: running ? 'In progress...' : describeRun(run),
   };
+}
+
+/** A converted file whose accuracy could not be confirmed: it must not be published without a person looking. */
+export function needsLook(draft = {}) {
+  const fidelity = draft.fidelity || {};
+  return fidelity.status === 'unverified' || (fidelity.unsupported_numbers || []).length > 0;
+}
+
+/** "Add to the assistant automatically": on unless this person turned it off on this browser. */
+const AUTO_KEY = 'econz.autoPublish';
+export function loadAutoPublish(storage = globalThis.localStorage) {
+  try { return storage?.getItem(AUTO_KEY) !== 'off'; } catch { return true; }
+}
+export function saveAutoPublish(on, storage = globalThis.localStorage) {
+  try { storage?.setItem(AUTO_KEY, on ? 'on' : 'off'); } catch { /* the choice lasts until the tab closes */ }
+}
+
+/** What a run did, by document name: [{ label, items }], only the groups that have something. */
+export function runDetails(run) {
+  const summary = run?.summary || {};
+  const groups = [
+    { label: 'New documents', items: asList(summary.new_files).map(prettyDocName) },
+    { label: 'Updated documents', items: asList(summary.changed_files).map(prettyDocName) },
+    {
+      label: 'Skipped (fix and add again)',
+      items: asList(summary.invalid).map((i) => `${String(i.file || i.document || i).split('/').pop()}: ${(i.errors || []).join('; ') || 'could not be read'}`),
+    },
+  ];
+  return groups.filter((g) => g.items.length);
 }

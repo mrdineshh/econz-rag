@@ -120,7 +120,7 @@ export function DocumentCard({
     if (docxFilename) {
       try {
         await openDownload(docxFilename);
-        if (showToast) showToast('Downloading template-generated document (.docx)...');
+        if (showToast) showToast('Downloading document (.docx)...');
       } catch (err) {
         if (showToast) showToast('Download failed: ' + err.message);
       }
@@ -182,386 +182,108 @@ export function DocumentCard({
   const isDriveError = Boolean(currentDrive?.connected && currentDrive?.error);
 
   return (
-    <div className="document-card" style={{
-      background: 'var(--surface)',
-      border: '1px solid var(--border)',
-      borderRadius: 'var(--radius-xl)',
-      padding: '24px',
-      boxShadow: 'var(--shadow-md)',
-      marginTop: 12,
-    }}>
-      {/* Document Header */}
-      <div style={{
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        borderBottom: '1px solid var(--border)',
-        paddingBottom: 14,
-        marginBottom: 20,
-        flexWrap: 'wrap',
-        gap: 12,
-      }}>
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 6 }}>
-            <span style={{
-              fontSize: '0.75rem',
-              fontWeight: 700,
-              textTransform: 'uppercase',
-              letterSpacing: '0.05em',
-              padding: '4px 10px',
-              borderRadius: 'var(--radius-sm)',
-              background: 'var(--accent-subtle)',
-              color: 'var(--accent)',
-              display: 'inline-block',
-            }}>
-              <Icon name="file" /> Structured Document Deliverable
-            </span>
-
-            {isDriveSaved && (
-              <span style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                fontSize: '0.78rem',
-                fontWeight: 600,
-                color: 'var(--success-text)',
-                background: 'var(--success-bg)',
-                border: '1px solid var(--success-border)',
-                padding: '3px 10px',
-                borderRadius: 'var(--radius-sm)',
-              }}>
-                <span><Icon name="check" /> </span>
-                <span>Saved to Google Drive</span>
-              </span>
-            )}
+    <div className="document-card">
+      <div className="deliv-head">
+        <div className="deliv-id">
+          <span className="deliv-icon" aria-hidden="true"><Icon name="file" /></span>
+          <div>
+            <div className="deliv-kind">{isOnePager ? 'One-page brief' : 'Document'}</div>
+            <h2 className="deliv-title">{docTitle}</h2>
+            {isDriveSaved && <span className="chip chip--ok"><Icon name="check" /> Saved to Google Drive</span>}
           </div>
-
-          <h2 style={{
-            fontSize: '1.25rem',
-            fontWeight: 700,
-            margin: '4px 0 0 0',
-            color: 'var(--text-primary)',
-          }}>
-            {docTitle}
-          </h2>
         </div>
 
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <div className="deliv-actions">
           {isDriveSaved && (
-            <button
-              onClick={handleOpenInDrive}
-              style={{
-                background: 'var(--bg-card)',
-                color: 'var(--text-primary)',
-                border: '1px solid var(--border)',
-                borderRadius: 'var(--radius-full)',
-                padding: '6px 12px',
-                fontSize: '0.82rem',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                fontWeight: 600,
-                boxShadow: 'var(--shadow-sm)',
-              }}
-              title="Open document in Google Drive"
-            >
-              <DriveLogo size={14} />
-              <span>Open in Drive</span>
+            <button type="button" className="pitch-btn" onClick={handleOpenInDrive} title="Open document in Google Drive">
+              <DriveLogo size={14} /> Open in Drive
             </button>
           )}
-
           {!isDriveSaved && !isDriveError && onConnectDrive && (
-            <button
-              onClick={onConnectDrive}
-              style={{
-                background: 'var(--bg-card-alt)',
-                color: 'var(--text-secondary)',
-                border: '1px solid var(--border)',
-                borderRadius: 'var(--radius-full)',
-                padding: '6px 12px',
-                fontSize: '0.82rem',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                fontWeight: 500,
-              }}
-              title="Connect Google Drive to auto-save documents"
-            >
-              <span><Icon name="link" /> </span>
-              <span>Connect Google Drive</span>
+            <button type="button" className="pitch-btn" onClick={onConnectDrive} title="Connect Google Drive to auto-save documents">
+              <Icon name="link" /> Connect Google Drive
             </button>
           )}
-
           {isDriveError && (
-            <button
-              onClick={handleRetryDrive}
-              disabled={retryingDrive}
-              style={{
-                background: 'var(--warning-bg)',
-                color: 'var(--warning-text)',
-                border: '1px solid var(--warning-border)',
-                borderRadius: 'var(--radius-full)',
-                padding: '6px 12px',
-                fontSize: '0.82rem',
-                cursor: retryingDrive ? 'not-allowed' : 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                fontWeight: 500,
-              }}
-              title="Retry saving to Google Drive"
-            >
-              <span><Icon name="refresh" /> </span>
-              <span>{retryingDrive ? 'Saving...' : 'Retry Drive Save'}</span>
+            <button type="button" className="pitch-btn" onClick={handleRetryDrive} disabled={retryingDrive} title="Retry saving to Google Drive">
+              <Icon name="refresh" /> {retryingDrive ? 'Saving...' : 'Retry Drive Save'}
             </button>
           )}
-
-          <button
-            onClick={handleCopy}
-            style={{
-              background: 'var(--surface-hover)',
-              border: '1px solid var(--border)',
-              borderRadius: 'var(--radius-full)',
-              padding: '6px 12px',
-              fontSize: '0.82rem',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              fontWeight: 500,
-            }}
-            title="Copy document markdown"
-          >
-            <span><Icon name={copied ? 'check' : 'copy'} /></span>
-            <span>{copied ? 'Copied' : 'Copy Document'}</span>
+          <button type="button" className="pitch-btn" onClick={handleCopy} title="Copy document markdown">
+            <Icon name={copied ? 'check' : 'copy'} /> {copied ? 'Copied' : 'Copy Document'}
           </button>
-
-          <button
-            onClick={handleDownloadDocx}
-            style={{
-              background: 'var(--accent)',
-              color: 'var(--text-inverted)',
-              border: 'none',
-              borderRadius: 'var(--radius-full)',
-              padding: '6px 12px',
-              fontSize: '0.82rem',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              fontWeight: 600,
-            }}
-            title="Download formatted Word document (.docx)"
-          >
-            <span><Icon name="download" /> </span>
-            <span>Download .docx</span>
+          <button type="button" className="pitch-btn" onClick={handleDownloadMd} title="Download document as Markdown">
+            <Icon name="download" /> .md
           </button>
-
-          <button
-            onClick={handleDownloadMd}
-            style={{
-              background: 'var(--surface-hover)',
-              border: '1px solid var(--border)',
-              borderRadius: 'var(--radius-full)',
-              padding: '6px 12px',
-              fontSize: '0.82rem',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              fontWeight: 500,
-            }}
-            title="Download document as Markdown"
-          >
-            <span><Icon name="download" /> </span>
-            <span>.md</span>
+          <button type="button" className="pitch-btn pitch-btn--primary" onClick={handleDownloadDocx} title="Download formatted Word document (.docx)">
+            <Icon name="download" /> Download .docx
           </button>
         </div>
       </div>
 
       {isDriveError && (
-        <div style={{
-          background: 'var(--error-bg)',
-          border: '1px solid var(--error-border)',
-          borderRadius: 'var(--radius-sm)',
-          padding: '8px 12px',
-          marginBottom: 14,
-          fontSize: '0.82rem',
-          color: 'var(--error-text)',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-        }}>
+        <div className="deliv-alert">
           <span><Icon name="alert" /> Document generated, but it could not be saved to Google Drive.</span>
-          <button
-            onClick={handleRetryDrive}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              color: 'var(--error-text)',
-              textDecoration: 'underline',
-              cursor: 'pointer',
-              fontWeight: 600,
-              fontSize: '0.82rem',
-            }}
-          >
-            Retry now
-          </button>
+          <button type="button" className="pitch-link-btn" onClick={handleRetryDrive}>Retry now</button>
         </div>
       )}
 
       {/* Brief summary: what was created and what it contains */}
-      <div style={{ marginBottom: 14 }}>
-        {summaryText && (
-          <p style={{ margin: '0 0 10px 0', fontSize: '0.92rem', lineHeight: 1.6, color: 'var(--text-primary)' }}>
-            {summaryText}
-          </p>
-        )}
-        <div style={{ fontSize: '0.78rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-secondary)', marginBottom: 6 }}>
-          {isOnePager ? 'One-page brief includes' : 'Document includes'}
-        </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          {sectionChips.map((label) => (
-            <span key={label} style={{
-              fontSize: '0.8rem', padding: '3px 10px', borderRadius: 'var(--radius-full)',
-              background: 'var(--surface-subtle)', border: '1px solid var(--border)', color: 'var(--text-secondary)',
-            }}>{label}</span>
-          ))}
-        </div>
-        <button
-          type="button"
-          onClick={() => setShowFull((v) => !v)}
-          aria-expanded={showFull}
-          style={{ marginTop: 12, background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--accent)', fontWeight: 600, fontSize: '0.84rem' }}
-        >
+      {summaryText && <p className="deliv-note">{summaryText}</p>}
+      <div className="deliv-sub">{isOnePager ? 'One-page brief includes' : 'Document includes'}</div>
+      <div className="deliv-chips">
+        {sectionChips.map((label) => <span key={label}>{label}</span>)}
+      </div>
+      <div>
+        <button type="button" className="pitch-link-btn" onClick={() => setShowFull((v) => !v)} aria-expanded={showFull}>
           {showFull ? 'Hide full content' : 'View full content'}
         </button>
       </div>
 
-      {/* Document Sections (collapsed by default) */}
-      {showFull && <div style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 18,
-      }}>
-        {entries.map(([key, val], idx) => {
-          const sectionHeader = key
-            .replace(/_/g, ' ')
-            .replace(/\b\w/g, c => c.toUpperCase());
-
-          const isHighlight = key.includes('summary') || key.includes('impact') || key.includes('key_message');
-
-          return (
-            <div
-              key={idx}
-              style={{
-                background: isHighlight ? 'var(--surface-subtle)' : 'var(--surface)',
-                border: '1px solid var(--border)',
-                borderRadius: 'var(--radius-sm)',
-                padding: '16px 20px',
-              }}
-            >
-              <h3 style={{
-                fontSize: '0.92rem',
-                fontWeight: 700,
-                textTransform: 'uppercase',
-                letterSpacing: '0.04em',
-                color: isHighlight ? 'var(--accent)' : 'var(--text-secondary)',
-                margin: '0 0 10px 0',
-              }}>
-                {sectionHeader}
-              </h3>
-
+      {/* Document sections (folded until asked for) */}
+      {showFull && (
+        <div className="deliv-sections">
+          {entries.map(([key, val]) => (
+            <section key={key} className="deliv-section">
+              <h3>{key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}</h3>
               {typeof val === 'string' ? (
-                <p style={{
-                  fontSize: '0.9rem',
-                  color: 'var(--text-primary)',
-                  lineHeight: 1.6,
-                  margin: 0,
-                  whiteSpace: 'pre-line',
-                }}>
-                  {stripCitationTags(val)}
-                </p>
+                <p>{stripCitationTags(val)}</p>
               ) : Array.isArray(val) ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div className="deliv-stack">
                   {val.map((item, itemIdx) => {
-                    if (typeof item === 'string') {
-                      return (
-                        <div key={itemIdx} style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-                          <span style={{ color: 'var(--accent)', fontWeight: 700 }}>•</span>
-                          <span style={{ fontSize: '0.9rem', color: 'var(--text-primary)', lineHeight: 1.5 }}>
-                            {stripCitationTags(item)}
-                          </span>
-                        </div>
-                      );
-                    }
-                    if (typeof item === 'object' && item !== null) {
-                      return (
-                        <div key={itemIdx} style={{
-                          background: 'var(--surface-hover)',
-                          border: '1px solid var(--border)',
-                          borderRadius: 'var(--radius-sm)',
-                          padding: '10px 14px',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 4,
-                        }}>
-                          {item.component && (
-                            <div style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--text-primary)' }}>
-                              {item.component} <span style={{ fontWeight: 500, fontSize: '0.8rem', color: 'var(--text-muted)' }}>({item.products})</span>
-                            </div>
-                          )}
-                          {item.what_it_does && (
-                            <div style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
-                              {item.what_it_does}
-                            </div>
-                          )}
-                          {item.deliverable && (
-                            <div>
-                              <span style={{ fontWeight: 700, fontSize: '0.88rem' }}>{item.id ? `${item.id}: ` : ''}{item.deliverable}</span>
-                              <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginLeft: 8 }}>[{item.format} • Owner: {item.owner}]</span>
-                            </div>
-                          )}
-                          {item.phase && (
-                            <div>
-                              <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>{item.phase} <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>({item.timeline})</span></div>
-                              <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginTop: 2 }}>{item.activities}</div>
-                              {item.exit_criteria && (
-                                <div style={{ fontSize: '0.8rem', color: 'var(--success-text)', fontWeight: 600, marginTop: 2 }}>Exit Criteria: {item.exit_criteria}</div>
-                              )}
-                            </div>
-                          )}
-                          {item.role && (
-                            <div style={{ fontSize: '0.86rem' }}>
-                              <strong style={{ color: 'var(--text-primary)' }}>{item.role}:</strong> Econz ({item.econz}) | Client ({item.customer})
-                            </div>
-                          )}
-                          {item.kpi && (
-                            <div style={{ fontSize: '0.86rem' }}>
-                              <strong style={{ color: 'var(--text-primary)' }}>{item.kpi}:</strong> {item.target_measurement} <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>(Baseline: {item.baseline})</span>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    }
-                    return null;
+                    if (typeof item === 'string') return <ul key={itemIdx}><li>{stripCitationTags(item)}</li></ul>;
+                    if (typeof item !== 'object' || item === null) return null;
+                    return (
+                      <div key={itemIdx} className="deliv-item">
+                        {item.component && <strong>{item.component} <small>({item.products})</small></strong>}
+                        {item.what_it_does && <span>{item.what_it_does}</span>}
+                        {item.deliverable && (
+                          <span><strong>{item.id ? `${item.id}: ` : ''}{item.deliverable}</strong> <small>[{item.format} • Owner: {item.owner}]</small></span>
+                        )}
+                        {item.phase && (
+                          <>
+                            <strong>{item.phase} <small>({item.timeline})</small></strong>
+                            <span>{item.activities}</span>
+                            {item.exit_criteria && <small>Exit Criteria: {item.exit_criteria}</small>}
+                          </>
+                        )}
+                        {item.role && <span><strong>{item.role}:</strong> Econz ({item.econz}) | Client ({item.customer})</span>}
+                        {item.kpi && <span><strong>{item.kpi}:</strong> {item.target_measurement} <small>(Baseline: {item.baseline})</small></span>}
+                      </div>
+                    );
                   })}
                 </div>
               ) : typeof val === 'object' && val !== null ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {Object.entries(val).map(([k, v], vIdx) => (
-                    <div key={vIdx} style={{ fontSize: '0.88rem' }}>
-                      <strong style={{ textTransform: 'capitalize' }}>{k.replace(/_/g, ' ')}:</strong> {String(v)}
-                    </div>
+                <div className="deliv-stack">
+                  {Object.entries(val).map(([k, v]) => (
+                    <div key={k} className="deliv-item"><span><strong>{pretty(k)}:</strong> {String(v)}</span></div>
                   ))}
                 </div>
               ) : null}
-            </div>
-          );
-        })}
-      </div>}
+            </section>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

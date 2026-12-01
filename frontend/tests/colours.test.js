@@ -6,12 +6,10 @@ import path from 'node:path';
 const SRC = new URL('../src/', import.meta.url);
 const RAW = /#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)/g;
 
-test('every colour in a stylesheet rule is a token (only token definitions and the theme block hold raw values)', () => {
+test('every colour in the stylesheet is a token: raw values appear only where a token is defined', () => {
   const lines = fs.readFileSync(new URL('index.css', SRC), 'utf8').split(/\r?\n/);
-  const theme = lines.findIndex((l) => l.includes('THE THEME: one blue'));
-  assert.ok(theme > 0);
   const offenders = [];
-  lines.slice(0, theme).forEach((line, i) => {
+  lines.forEach((line, i) => {
     if (/^\s*--[\w-]+\s*:/.test(line)) return;                // a token definition
     const found = line.match(RAW);
     if (found) offenders.push(`line ${i + 1}: ${found.join(' ')}`);

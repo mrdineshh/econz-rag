@@ -108,6 +108,20 @@ export async function fetchNotices() {
 }
 
 /** What became of the use cases this person asked for (their own only): waiting, or handled with the team's note. */
+export async function fetchProfile() {
+  const res = await fetch(`${API_BASE}/api/profile`, { headers: { ...(await authHeader()) } });
+  return jsonOrThrow(res, `Could not load your profile (${res.status}).`);
+}
+
+export async function saveProfile(jobRole) {
+  const res = await fetch(`${API_BASE}/api/profile`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...(await authHeader()) },
+    body: JSON.stringify({ job_role: jobRole }),
+  });
+  return jsonOrThrow(res, `Could not save your profile (${res.status}).`);
+}
+
 export async function fetchMyRequests() {
   const res = await fetch(`${API_BASE}/api/requests/mine`, { headers: { ...(await authHeader()) } });
   return jsonOrThrow(res, `Could not load your requests (${res.status}).`);
@@ -163,8 +177,8 @@ export async function convertPdfSource({ filename, industry, pdfBase64 }) {
 }
 
 /** Start the real ingestion in the background. mode = 'apply' (database + candidate index) or 'check' (preview only). */
-export async function runIngestion(mode = 'apply') {
-  return adminPost('/api/admin/ingestion/run', { mode }, 'The ingestion could not be started.');
+export async function runIngestion(mode = 'apply', publish = false) {
+  return adminPost('/api/admin/ingestion/run', { mode, publish }, 'The ingestion could not be started.');
 }
 
 export async function fetchIngestionRun(runId) {
@@ -410,8 +424,23 @@ async function openProtected(kind, filename) {
   }
 }
 
-export function openDownload(filename) {
-  return openProtected('download', filename);
+/** Save a generated file. The bytes are fetched and handed to the browser, so no pop-up or new tab is involved. */
+export async function openDownload(filename) {
+  const link = await fetch(`${API_BASE}/api/links/download/${encodeURIComponent(filename)}`, { headers: { ...(await authHeader()) } });
+  const { url } = await jsonOrThrow(link, `Could not download the file (${link.status}).`);
+  const res = await fetch(/^https?:/i.test(url) ? url : `${API_BASE}${url}`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(describeError(err.detail, `Could not download the file (${res.status}).`));
+  }
+  const objectUrl = URL.createObjectURL(await res.blob());
+  const anchor = document.createElement('a');
+  anchor.href = objectUrl;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
 }
 
 export function openSource(filename) {

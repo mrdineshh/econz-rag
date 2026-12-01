@@ -61,28 +61,30 @@ export function ResponseActions({ sessionId, turnNumber, text, onCopy, onRegener
   return (
     <>
       <div className="response-actions" role="group" aria-label="Answer actions">
-        <button type="button" className="action-btn" onClick={copy}>
-          <Icon name={copied ? 'check' : 'copy'} /> {copied ? 'Copied' : 'Copy'}
-        </button>
+        <div className="action-group">
+          <button type="button" className={`action-btn action-icon${rating === 'up' ? ' active' : ''}`} onClick={() => rate('up')} aria-pressed={rating === 'up'} aria-label="Useful" title="Useful (your rating is shared with the administrator)">
+            <Icon name="thumbup" />
+          </button>
+          <button type="button" className={`action-btn action-icon${rating === 'down' ? ' active' : ''}`} onClick={() => rate('down')} aria-pressed={rating === 'down'} aria-label="Not useful" title="Not useful (your rating is shared with the administrator)">
+            <Icon name="thumbdown" />
+          </button>
+          <button type="button" className="action-btn" onClick={copy}>
+            <Icon name={copied ? 'check' : 'copy'} /> {copied ? 'Copied' : 'Copy'}
+          </button>
+        </div>
+        {onRevise && (
+          <button type="button" className="action-btn action-btn--solo" onClick={onRevise}>
+            <Icon name="edit" /> Revise with AI
+          </button>
+        )}
+        {error && <span className="feedback-error">Could not save</span>}
+        {sentWhy && <span className="feedback-thanks" role="status">Thanks, that helps</span>}
+        <span className="action-spacer" />
         {onRegenerate && (
-          <button type="button" className="action-btn" onClick={onRegenerate}>
+          <button type="button" className="action-btn action-btn--solo" onClick={onRegenerate}>
             <Icon name="refresh" /> Regenerate
           </button>
         )}
-        {onRevise && (
-          <button type="button" className="action-btn" onClick={onRevise}>
-            <Icon name="sparkle" /> Revise with AI
-          </button>
-        )}
-        <span className="action-spacer" />
-        {error && <span className="feedback-error">Could not save</span>}
-        {sentWhy && <span className="feedback-thanks" role="status">Thanks, that helps</span>}
-        <button type="button" className={`action-btn action-icon${rating === 'up' ? ' active' : ''}`} onClick={() => rate('up')} aria-pressed={rating === 'up'} aria-label="Useful" title="Useful (your rating is shared with the administrator)">
-          <Icon name="thumbup" />
-        </button>
-        <button type="button" className={`action-btn action-icon${rating === 'down' ? ' active' : ''}`} onClick={() => rate('down')} aria-pressed={rating === 'down'} aria-label="Not useful" title="Not useful (your rating is shared with the administrator)">
-          <Icon name="thumbdown" />
-        </button>
       </div>
 
       {askWhy && (

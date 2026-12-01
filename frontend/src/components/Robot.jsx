@@ -1,7 +1,7 @@
 /**
  * src/components/Robot.jsx
- * The Econz mascot: "Concept B, the Insight Buddy", the smart analyst for business and data use cases. A round white head with a dark visor and
- * cyan headphones joined by a headband, a little holographic bar chart floating beside its visor, and a tablet with a sparkle held in front.
+ * The mascot: "Concept B, the Insight Buddy", the smart analyst for business and data use cases. A round white head with a dark visor and
+ * coral headphones joined by a headband, a little holographic bar chart floating beside its visor, and a tablet with a few lines of text held in front.
  * It has four looks: idle (ready to help), thinking (processing the request), generating (its eyes become a sound wave) and success (a few
  * seconds after an answer arrives). The look follows the REAL pipeline stage, never a made-up one. Its eyes and head follow the pointer, a click
  * opens a chat-style speech bubble, and motion stops for people who ask for reduced motion. Inline SVG: no image file, no library.
@@ -13,10 +13,10 @@ import { bubbleFor, faceFor, headPose, lookOffset } from '../lib/robot.js';
 
 // The mascot's own palette, in one place (it is a drawn character, so its blues and cyans are not part of the page's token scale).
 const P = {
-  white: '#ffffff', shellShade: '#d3e3f1', edge: '#b9cde0', mint: '#e9f7f5',
-  visorTop: '#17385f', visorBottom: '#061529',
-  cyanLight: '#9bf6f8', cyanDeep: '#1fa3d4', tabletEdge: '#5bc8e6', screen: '#d6fbfc', chartBar: '#8fdcf0',
-  glow: '#5eead4', eyeHighlight: '#e6fffb', teal: '#1da497',
+  white: '#ffffff', shellShade: '#e4e0e0', edge: '#cfc6c4', mint: '#fcebe6',
+  visorTop: '#34343c', visorBottom: '#111115',
+  cyanLight: '#ffc2b2', cyanDeep: '#e9654b', tabletEdge: '#ef9380', screen: '#fff0ec', chartBar: '#f4a794',
+  glow: '#ff9d85', eyeHighlight: '#fff1ec', teal: '#e9654b',
 };
 const CELEBRATE_MS = 4200;
 const CHART_BARS = [[71, 8], [77.5, 12], [84, 17], [90.5, 11]];       // x and height of the bars of the floating chart (they stand on y = 58)
@@ -154,7 +154,7 @@ export function Robot({ label = '', size = 40, mood: forcedMood, greeting = '', 
             <g transform="rotate(-10 78 114)">
               <rect x="56" y="100" width="44" height="30" rx="5" fill={`url(#${gid}-cyan)`} fillOpacity="0.92" stroke={P.tabletEdge} strokeWidth="1.4" />
               <rect x="59.5" y="103.5" width="37" height="23" rx="3" fill={P.screen} fillOpacity="0.5" />
-              <path className="robot-chest" d="M78 106l2.6 6.4 6.4 2.6-6.4 2.6L78 124l-2.6-6.4L69 115l6.4-2.6z" fill={P.white} />
+              <path className="robot-chest" d="M66 109.5h24M66 115h24M66 120.5h15" fill="none" stroke={P.white} strokeWidth="2.6" strokeLinecap="round" />
             </g>
           </g>
           <path d="M38 98Q33 117 53 122" fill="none" stroke={P.edge} strokeWidth="11" strokeLinecap="round" />
@@ -189,7 +189,10 @@ export function Robot({ label = '', size = 40, mood: forcedMood, greeting = '', 
                 <g className="robot-think-dots" fill={P.glow}><circle cx="104" cy="24" r="2.6" /><circle cx="110" cy="16" r="2.1" /><circle cx="115" cy="10" r="1.7" /></g>
               )}
               {face === 'success' && (
-                <path className="robot-success-spark" d="M108 8l2.4 6.2 6.2 2.4-6.2 2.4-2.4 6.2-2.4-6.2-6.2-2.4 6.2-2.4z" fill={`url(#${gid}-cyan)`} />
+                <g className="robot-success-tick">
+                  <circle cx="108" cy="17" r="9" fill={`url(#${gid}-cyan)`} />
+                  <path d="m103.5 17.2 3.2 3.2 5.8-6" fill="none" stroke={P.white} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+                </g>
               )}
             </g>
           </g>

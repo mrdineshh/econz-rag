@@ -12,6 +12,9 @@ export const PITCH_REVISE_LABEL = 'How would you like to change this pitch?';
 export const PITCH_REVISE_PLACEHOLDER =
   'e.g. Make it shorter · Rewrite it for a technical audience · Strengthen the closing';
 
+import { BRAND } from './brand.js';
+import { GREETING } from './robot.js';
+
 /** Wording of the revise / regenerate panel under an email, document, one-pager or presentation. */
 export const REVISE_COPY = {
   EMAIL: {
@@ -60,9 +63,9 @@ export function followUpChips(topic) {
 
 /** The administrator's pages: what the top bar shows while one is open. */
 export const ADMIN_PAGES = {
-  ingestion: { icon: 'layers', title: 'Knowledge Ingestion', subtitle: 'Add, process and publish knowledge sources for the AI assistant.' },
-  requests: { icon: 'inbox', title: 'Use Case Requests', subtitle: 'Review and manage incoming use case requests from your users.' },
-  bugs: { icon: 'bug', title: 'Bug Reports', subtitle: 'Track, prioritize and resolve issues reported by users.' },
+  ingestion: { icon: 'layers', title: 'Admin console', subtitle: 'Knowledge: add documents the assistant answers from.' },
+  requests: { icon: 'inbox', title: 'Admin console', subtitle: 'Requests: what people need that the library does not have.' },
+  bugs: { icon: 'bug', title: 'Admin console', subtitle: 'Bug reports sent by users.' },
 };
 
 /** Used when the model returns an email without a sign-off. */
@@ -75,13 +78,12 @@ export const OFFLINE_NOTICE = {
 
 /** Welcome screen. Prompts are generic on purpose: the assistant asks for client details when it needs them. */
 export const WELCOME = {
-  badge: 'Econz Enterprise Intelligence',
-  heading: 'How can Econz help your sales team today?',
+  heading: `How can ${BRAND.name} help your sales team today?`,
   subheading: 'Explore use cases by industry, then turn them into a pitch, an email, a presentation or a one-pager.',
-  robotSays: "Hi! I'm Econz, your AI assistant. How can I help you today?",
+  robotSays: GREETING,
   cards: [
     { id: 'start-usecases', icon: 'search', category: 'Explore', title: 'Use cases by industry',
-      desc: 'See what Econz has built, with the challenge, solution and outcome for each.',
+      desc: 'See what has been built, with the challenge, solution and outcome for each.',
       prompt: 'What use cases does Econz have, by industry?' },
     { id: 'start-pitch', icon: 'mic', category: 'Sales pitch', title: 'Prepare a pitch',
       desc: 'A spoken call script grounded in verified case studies.',

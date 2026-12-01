@@ -2,7 +2,7 @@
 tests/test_theme_delivery.py
 
 Everyone must see the same theme after a deploy. That needs the page to be fetched fresh (so nobody keeps an old stylesheet) and nothing in the
-browser that can pin or rewrite it: no service worker, and a page that declares itself light-only.
+browser that can pin or rewrite it: no service worker, and a page that applies the person's own light or dark choice itself.
 """
 from pathlib import Path
 
@@ -41,7 +41,7 @@ def test_nothing_in_the_browser_can_pin_an_old_version_of_the_app():
     assert "serviceWorker.register" not in sources and "navigator.serviceWorker" not in sources
 
 
-def test_the_page_declares_itself_light_only():
+def test_the_page_applies_the_chosen_theme_itself_before_first_paint():
     html = (ROOT / "frontend" / "index.html").read_text(encoding="utf-8")
-    assert '<meta name="color-scheme" content="only light"' in html
+    assert '<meta name="color-scheme" content="light dark"' in html and "econz.theme" in html
     assert "fonts.googleapis" not in html

@@ -72,6 +72,7 @@ class JobManager:
         self.root, self.store, self.popen, self.python, self.timeout_s = Path(root), store, popen, python, timeout_s
         self._state_factory = state_factory
         self._lock = threading.Lock()
+        self.publisher: Optional[Callable[[int, str], Any]] = None      # set by the server: publishes a finished run
         self._sync = sync                                     # tests run the job in the calling thread
 
     def _state(self) -> Any:
@@ -81,7 +82,7 @@ class JobManager:
         return StateStore()
 
     # -- starting ------------------------------------------------------------
-    def start(self, mode: str, who: str) -> Dict[str, Any]:
+    def start(self, mode: str, who: str, publish: bool = False) -> Dict[str, Any]:
         if mode not in ("check", "apply"):
             raise ValueError("mode must be check or apply")
         with self._lock:
@@ -93,22 +94,39 @@ class JobManager:
                     raise Busy(f"The result of ingestion #{waiting['id']} is waiting to be made live. Make it live (or roll back) before "
                                "ingesting again, otherwise the new run would not include it.")
             pk = self.store.create_run(mode, who)
+        job = (pk, mode, who if publish and mode == "apply" else "")
         if self._sync:
-            self._run(pk, mode)
+            self._run(*job)
         else:
-            threading.Thread(target=self._run, args=(pk, mode), daemon=True, name=f"ingestion-{pk}").start()
+            threading.Thread(target=self._run, args=job, daemon=True, name=f"ingestion-{pk}").start()
         return self.store.get_run(pk)
 
     # -- the job -------------------------------------------------------------
-    def _run(self, pk: int, mode: str) -> None:
+    def _run(self, pk: int, mode: str, publish_as: str = "") -> None:
         try:
             self._run_inner(pk, mode)
+            if publish_as:
+                self._publish(pk, publish_as)
         except Exception as exc:                              # a crash in the job itself: say so, never leave "running"
             print(f"[ingestion] run {pk} crashed: {type(exc).__name__}: {exc}")
             try:
                 self.store.finish_run(pk, status="failed", result="ERROR", exit_code=None, error=f"{type(exc).__name__}: {exc}")
             except Exception:
                 pass
+
+    def _publish(self, pk: int, who: str) -> None:
+        """
+        Publish a run that just succeeded. The same safety check as the Publish button applies; when it refuses (or anything else
+        goes wrong) the result simply stays waiting for the administrator, and the log says why. Search is never left half changed.
+        """
+        run = self.store.get_run(pk)
+        if not self.publisher or not run or not run.get("candidate_ready"):
+            return
+        try:
+            self.publisher(pk, who)
+            print(f"[ingestion] run {pk} published automatically for {who}")
+        except Exception as exc:
+            print(f"[ingestion] run {pk} NOT published automatically ({type(exc).__name__}: {exc}); waiting for the administrator")
 
     def _run_inner(self, pk: int, mode: str) -> None:
         baseline_dir = self.root / "artifacts" / "ingestion"
@@ -146,8 +164,10 @@ class JobManager:
         run_dir = Path(match.group(1)).parent if match else None
         report_json = run_dir / "ingest_report.json" if run_dir else None
         if not report_json or not report_json.exists():
+            tail = _tail(output)
+            print(f"[ingestion] run {pk} NO REPORT (exit {code}). Last output:\n{tail}")
             self.store.finish_run(pk, status="failed", result="NO REPORT", exit_code=code,
-                                  error="The ingestion produced no report.\n" + _tail(output))
+                                  error="The ingestion produced no report.\n" + tail)
             return
         import json
         report = json.loads(report_json.read_text(encoding="utf-8"))
@@ -161,9 +181,11 @@ class JobManager:
                    "first_run": first_run}
 
         if code not in (0, 10):                               # 1 failed, 2 refused
+            reason = failure_reason(report, output)
+            print(f"[ingestion] run {pk} FAILED (exit {code}): {reason[:600]}")
             shutil.rmtree(run_dir / "qdrant_candidate", ignore_errors=True)    # a failed run keeps no copy of the index in the service's memory
             self.store.finish_run(pk, status="failed", result=report.get("result", "FAILED"), exit_code=code, summary=summary,
-                                  report=text, error=failure_reason(report, output))
+                                  report=text, error=reason)
             return
 
         candidate_key, points = "", None
@@ -173,6 +195,6 @@ class JobManager:
             state.push_baseline(baseline_dir)                  # and the new "last ingested" state
             candidate_key, points = pushed["key"], (report.get("index") or {}).get("final")
             shutil.rmtree(candidate, ignore_errors=True)       # the container's disk is memory: do not keep a second copy
-            summary["candidate"] = {**pushed, "points": points}
+            summary["candidate"] = {**pushed, "points": points, "retired": (report.get("index") or {}).get("retired", 0)}
         self.store.finish_run(pk, status="succeeded", result=report.get("result", ""), exit_code=code, summary=summary, report=text,
                               candidate_key=candidate_key, candidate_points=points)

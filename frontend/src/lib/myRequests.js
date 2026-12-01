@@ -34,11 +34,13 @@ export function handledToast(unseen = []) {
   const short = (s) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > 60 ? `${t.slice(0, 57).trimEnd()}...` : t; };
   if (unseen.length === 1) {
     const r = unseen[0];
-    return `Your request "${short(r.request)}" has been handled.${r.note ? ` ${short(r.note)}` : ''}`;
+    return `Your request "${short(r.request)}" has been added to the library.${r.note ? ` ${short(r.note)}` : ''}`;
   }
-  return `${unseen.length} of your requests have been handled. Open your profile to read them.`;
+  return `${unseen.length} of your requests have been added to the library. Open "My requests" to read them.`;
 }
 
 export function statusChip(request) {
-  return request?.status === 'handled' ? { text: 'Handled', tone: 'on' } : { text: 'Waiting', tone: 'off' };
+  return request?.status === 'handled' ? { text: 'Added to library', tone: 'on' } : { text: 'Waiting', tone: 'off' };
 }
+/** How a request reached the team, as the person sees it. */
+export const SOURCE_LABELS = { automatic: 'Logged automatically', sent: 'Sent by you', rating: 'From your rating' };

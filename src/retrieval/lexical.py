@@ -92,7 +92,7 @@ _cache: Dict[str, Any] = {"index": None, "stamp": None, "checked": 0.0}
 def _load_rows(conn: Any) -> Tuple[List[Dict[str, Any]], Tuple[int, int]]:
     cur = conn.cursor()
     rows: List[Dict[str, Any]] = []
-    cur.execute("SELECT chunk_id, document_id, industry, doc_type, chunk_type, document_title, section, tags, content FROM chunks")
+    cur.execute("SELECT chunk_id, document_id, industry, doc_type, chunk_type, document_title, section, tags, content FROM chunks WHERE chunk_index >= 0")
     for r in cur.fetchall():
         d = dict(r) if hasattr(r, "keys") else dict(zip(
             ("chunk_id", "document_id", "industry", "doc_type", "chunk_type", "document_title", "section", "tags", "content"), r))
@@ -125,14 +125,14 @@ def _index_for(conn: Any, force: bool = False) -> Optional[_Index]:
         _cache["checked"] = now
     try:
         cur = conn.cursor()
-        cur.execute("SELECT COUNT(*) FROM chunks")
+        cur.execute("SELECT COUNT(*) FROM chunks WHERE chunk_index >= 0")
         first = cur.fetchone()
-        n_main = first["count"] if hasattr(first, "keys") else first[0]
+        n_main = first[0]                                    # PostgreSQL and SQLite rows both index by position
         # a cheap change signal: row counts (documents are added or removed as whole chunk sets)
         try:
             cur.execute("SELECT COUNT(*) FROM document_chunks")
             second = cur.fetchone()
-            n_leg = second["count"] if hasattr(second, "keys") else second[0]
+            n_leg = second[0]
         except Exception:
             conn.rollback()
             n_leg = 0

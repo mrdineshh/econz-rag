@@ -17,14 +17,14 @@ test('only handled requests the person has not seen count as new', () => {
 });
 
 test('the toast names one handled request with its note, or counts several', () => {
-  assert.equal(handledToast([rows[0]]), 'Your request "Hospital waiting times" has been handled. Added under Healthcare.');
-  assert.equal(handledToast([rows[2]]), 'Your request "Airline baggage tracking" has been handled.');
-  assert.match(handledToast([rows[0], rows[2]]), /^2 of your requests have been handled/);
+  assert.equal(handledToast([rows[0]]), 'Your request "Hospital waiting times" has been added to the library. Added under Healthcare.');
+  assert.equal(handledToast([rows[2]]), 'Your request "Airline baggage tracking" has been added to the library.');
+  assert.match(handledToast([rows[0], rows[2]]), /^2 of your requests have been added/);
   assert.equal(handledToast([]), '');
   assert.ok(handledToast([{ request: 'x'.repeat(200), note: 'y'.repeat(200) }]).length < 170);
 });
 
-test('each row shows Waiting or Handled', () => {
-  assert.deepEqual(statusChip(rows[0]), { text: 'Handled', tone: 'on' });
+test('each row shows Waiting or Added to library', () => {
+  assert.deepEqual(statusChip(rows[0]), { text: 'Added to library', tone: 'on' });
   assert.deepEqual(statusChip(rows[1]), { text: 'Waiting', tone: 'off' });
 });

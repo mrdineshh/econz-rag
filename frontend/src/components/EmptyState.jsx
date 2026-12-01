@@ -5,15 +5,12 @@
 
 import { WELCOME } from '../lib/uiText.js';
 import { Icon } from './Icon.jsx';
+import { BrandMark } from './Brand.jsx';
 
 export function EmptyState({ onSelectPrompt }) {
   return (
     <div className="empty-state" role="region" aria-label="Welcome screen">
-      <div className="empty-state-orb" aria-hidden="true"><Icon name="sparkle" /></div>
-      <div className="empty-state-badge">
-        <span className="badge-sparkle" aria-hidden="true"><Icon name="sparkle" /> </span>
-        <span>{WELCOME.badge}</span>
-      </div>
+      <BrandMark className="empty-state-mark" />
 
       <h1 className="empty-state-heading">{WELCOME.heading}</h1>
       <p className="empty-state-subheading">{WELCOME.subheading}</p>
@@ -34,7 +31,6 @@ export function EmptyState({ onSelectPrompt }) {
               <span className="action-card-title">{card.title}</span>
               <span className="action-card-desc">{card.desc}</span>
             </span>
-            <span className="action-card-arrow" aria-hidden="true">→</span>
           </button>
         ))}
       </div>

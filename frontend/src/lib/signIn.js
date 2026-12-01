@@ -30,7 +30,7 @@ const SILENT = new Set(['auth/popup-closed-by-user', 'auth/cancelled-popup-reque
 export function signInMessage(err, domains = []) {
   if (err instanceof DomainNotAllowedError || err?.name === 'DomainNotAllowedError') {
     const list = (err.domains?.length ? err.domains : domains).map((d) => `@${d}`).join(' or ');
-    return list ? `Please sign in with your Econz account (${list}).` : 'Please sign in with your Econz account.';
+    return list ? `Please sign in with your work account (${list}).` : 'Please sign in with your work account.';
   }
   const code = err?.code || '';
   if (SILENT.has(code)) return '';

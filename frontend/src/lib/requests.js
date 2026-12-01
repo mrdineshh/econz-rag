@@ -4,6 +4,8 @@
  * and what to say when new ones arrive.
  */
 
+import { BRAND } from './brand.js';
+
 /** "Asha (asha@econz.net)", "asha@econz.net", or "A user" when nothing is known. */
 export function whoIsWaiting({ user_name: name, user_email: email } = {}) {
   if (name && email) return `${name} (${email})`;
@@ -14,8 +16,8 @@ export function whoIsWaiting({ user_name: name, user_email: email } = {}) {
 export function requestMailto({ user_name: name, user_email: email, request } = {}) {
   if (!email) return '';
   const first = (name || '').trim().split(/\s+/)[0] || 'there';
-  const subject = 'Your Econz Intelligence use case request';
-  const body = `Hi ${first},\n\nYou asked Econz Intelligence for a use case on:\n"${(request || '').trim()}"\n\n`;
+  const subject = `Your ${BRAND.name} use case request`;
+  const body = `Hi ${first},\n\nYou asked ${BRAND.name} for a use case on:\n"${(request || '').trim()}"\n\n`;
   return `mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 

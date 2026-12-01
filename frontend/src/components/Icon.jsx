@@ -6,6 +6,7 @@
  */
 
 const PATHS = {
+  chat: <><path d="M5 5h14a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 17H9l-5 4V6.5A1.5 1.5 0 0 1 5 5z" /></>,
   mail: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3 7 9 6 9-6" /></>,
   deck: <><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></>,
   mic: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></>,
@@ -23,7 +24,6 @@ const PATHS = {
   building: <><rect x="5" y="3" width="14" height="18" rx="1" /><path d="M9 7h2m2 0h2M9 11h2m2 0h2M9 15h2m2 0h2M10 21v-3h4v3" /></>,
   lock: <><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>,
   bolt: <><path d="M13 3 5 14h6l-1 7 8-11h-6z" /></>,
-  sparkle: <><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z" /></>,
   trash: <><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3" /></>,
   scale: <><path d="M12 4v16M7 20h10M5 8h14M5 8l-3 7a3 3 0 0 0 6 0zm14 0-3 7a3 3 0 0 0 6 0z" /></>,
   chart: <><path d="M4 20V4m0 16h16M8 16v-5m4 5V8m4 8v-3" /></>,
@@ -51,6 +51,8 @@ const PATHS = {
   filter: <><path d="M4 5h16l-6 8v5l-4 2v-7z" /></>,
   upload: <><path d="M7 18a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 9.5 4.3 4.3 0 0 1 17.5 18M12 12v8m0-8-3 3m3-3 3 3" /></>,
   arrowright: <><path d="M5 12h14m-5-5 5 5-5 5" /></>,
+  sun: <><circle cx="12" cy="12" r="4" /><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4" /></>,
+  moon: <><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" /></>,
 };
 
 export function Icon({ name, size, className = '', title }) {

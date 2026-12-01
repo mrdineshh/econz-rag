@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   activityRow, addItems, changeRows, clearItems, fileSize, makeItem, nextReady, patchItem, prettyDocName, queueCounts, removeItem,
-  reviewRun, statCards, statusTone, stepStates,
+  reviewRun, statCards, statusTone, stepStates, autoHeader, canRetry, conversionNotes, nextQueued, queueItems, needsLook, loadAutoPublish, saveAutoPublish, runDetails,
 } from '../src/lib/ingestQueue.js';
 
 const f = (name, size = 1000) => ({ name, size });
@@ -14,9 +14,9 @@ test('file sizes read the way people say them', () => {
 test('a file the pipeline can never take is a problem from the start, with the reason; the others are ready', () => {
   assert.equal(makeItem(f('cases.md'), 1).status, 'ready');
   assert.equal(makeItem(f('guide.pdf', 500_000), 2).kind, 'pdf');
-  const bad = makeItem(f('deck.pptx'), 3);
+  const bad = makeItem(f('sheet.xlsx'), 3);
   assert.equal(bad.status, 'error');
-  assert.match(bad.note, /Only Markdown/);
+  assert.match(bad.note, /Only PDF, Word/);
   assert.equal(makeItem(f('empty.md', 0), 4).status, 'error');
   assert.equal(makeItem(f('huge.md', 2_000_000), 5).status, 'error');
 });
@@ -77,7 +77,7 @@ test('the review table lists what is new and what will be replaced, how many are
   assert.deepEqual(changeRows(null), { rows: [], unchanged: 0, invalid: 0 });
 });
 
-test('the three steps move from adding, to reviewing and ingesting, to publishing', () => {
+test('the three steps move from adding, to updating, to publishing', () => {
   const states = (args) => stepStates(args).map((s) => s.state).join(',');
   assert.equal(states({}), 'active,todo,todo');
   assert.equal(states({ items: patchItem(addItems([], [f('a.md')], 1).items, 1, { status: 'stored' }) }), 'done,active,todo');
@@ -85,7 +85,7 @@ test('the three steps move from adding, to reviewing and ingesting, to publishin
   assert.equal(states({ status: { runs: [preview] }, stale: true }), 'active,todo,todo');                           // files were added after it: not up to date
   assert.equal(states({ status: { running: { id: 1 } } }), 'done,active,todo');
   assert.equal(states({ status: { candidate: { id: 2 } } }), 'done,done,active');
-  assert.deepEqual(stepStates({}).map((s) => s.label), ['Add sources', 'Review & ingest', 'Publish']);
+  assert.deepEqual(stepStates({}).map((s) => s.label), ['Add files', 'Update', 'Publish']);
 });
 
 test('the figures at the top say live, ingesting, ready to publish or needing attention', () => {
@@ -98,9 +98,52 @@ test('the figures at the top say live, ingesting, ready to publish or needing at
 
 test('a run in the activity list says what happened and how it ended', () => {
   const ok = activityRow({ id: 15, mode: 'apply', status: 'succeeded', result: 'APPLIED', finished_at: '2026-11-18T12:04:00Z', summary: { files: { new: ['a'] }, chunks: { new: 4 } } });
-  assert.deepEqual([ok.title, ok.tone, ok.pill], ['Ingestion #15', 'ok', 'Success']);
+  assert.deepEqual([ok.title, ok.tone, ok.pill], ['Library update #15', 'ok', 'Success']);
   const bad = activityRow({ id: 14, mode: 'apply', status: 'failed', error: 'Building the search index stopped: x' });
-  assert.deepEqual([bad.tone, bad.pill, bad.text], ['bad', 'Failed', 'Ingestion stopped: Building the search index stopped: x']);
+  assert.deepEqual([bad.tone, bad.pill, bad.text], ['bad', 'Failed', 'Update stopped: Building the search index stopped: x']);
   assert.equal(activityRow({ id: 9, mode: 'check', status: 'succeeded', result: 'NO CHANGES' }).pill, 'Preview');
   assert.equal(activityRow({ id: 1, mode: 'apply', status: 'running' }).text, 'In progress...');
+});
+
+test('a file with nothing to review gets a complete header, keeping what was suggested', () => {
+  assert.deepEqual(autoHeader({}, 'Pulse_guide.docx', '2026-11-27'),
+    { title: 'Pulse guide', doc_type: 'technical-overview', primary_audience: 'Sales', tags: '', last_updated: '2026-11-27' });
+  const h = autoHeader({ title: 'T', doc_type: 'use-cases', primary_audience: 'ISR', tags: ['a', 'b'], last_updated: '2026-01-01' }, 'x.md');
+  assert.deepEqual([h.title, h.doc_type, h.primary_audience, h.tags, h.last_updated], ['T', 'use-cases', 'ISR', 'a, b', '2026-01-01']);
+});
+
+test('only what the conversion check flagged is noted on the file', () => {
+  assert.deepEqual(conversionNotes({ fidelity: { status: 'ok' } }), []);
+  assert.deepEqual(conversionNotes({ fidelity: { status: 'review', reasons: ['Numbers differ'] } }), ['Check before publishing: Numbers differ']);
+  assert.equal(conversionNotes({ fidelity: { status: 'unverified', reasons: [] } }).length, 1);
+});
+
+test('a queued file keeps the industry it was queued with, and only a sendable failure can be retried', () => {
+  const added = addItems([], [f('a.md'), f('b.xlsx')], 1).items;
+  assert.equal(nextQueued(added), null);                                   // no industry chosen yet: nothing is sent
+  const queued = queueItems(added, 'bfsi', true);
+  assert.deepEqual([nextQueued(queued).industry, nextQueued(queued).replace], ['bfsi', true]);
+  assert.equal(queueItems(queued, 'retail')[0].industry, 'bfsi');           // changing the dropdown does not re-tag it
+  assert.equal(canRetry(queued[1]), false);                                 // wrong type: retrying cannot help
+  assert.equal(canRetry({ status: 'error', file: f('a.md') }), true);
+});
+test('only a conversion that could not be verified holds the publish step', () => {
+  assert.equal(needsLook({ fidelity: { status: 'review', unsupported_numbers: [] } }), false);     // e.g. pictures not copied
+  assert.equal(needsLook({ fidelity: { status: 'unverified' } }), true);                          // a scan
+  assert.equal(needsLook({ fidelity: { status: 'review', unsupported_numbers: ['37'] } }), true);  // a number the original does not have
+  assert.equal(needsLook({}), false);
+});
+
+test('automatic publishing is on until this browser turns it off', () => {
+  const box = new Map();
+  const storage = { getItem: (k) => box.get(k) ?? null, setItem: (k, v) => box.set(k, v) };
+  assert.equal(loadAutoPublish(storage), true);
+  saveAutoPublish(false, storage);
+  assert.equal(loadAutoPublish(storage), false);
+});
+
+test('a run is detailed by document name, with why a file was skipped', () => {
+  const groups = runDetails({ summary: { new_files: ['doc_bfsi_fraud'], changed_files: [], invalid: [{ file: 'sources/bfsi/x.md', errors: ['no sections'] }] } });
+  assert.deepEqual(groups, [{ label: 'New documents', items: ['Bfsi fraud'] }, { label: 'Skipped (fix and add again)', items: ['x.md: no sections'] }]);
+  assert.deepEqual(runDetails(null), []);
 });

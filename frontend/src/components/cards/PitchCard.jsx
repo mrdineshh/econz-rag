@@ -46,17 +46,6 @@ import {
   updateEditing,
 } from '../../lib/pitchVersions.js';
 
-// Per-section accent (kept from the original card so the look is unchanged).
-const SECTION_THEME = {
-  opening:             { bg: 'var(--bg-card-alt)', border: 'var(--border)', label: 'var(--text-secondary)', text: 'var(--text-primary)' },
-  positioning:         { bg: 'var(--bg-card-alt)', border: 'var(--border)', label: 'var(--text-secondary)', text: 'var(--text-primary)' },
-  discovery_questions: { bg: 'var(--bg-card-alt)', border: 'var(--border)', label: 'var(--accent)', text: 'var(--text-primary)' },
-  value_proposition:   { bg: 'var(--bg-card-alt)', border: 'var(--border)', label: 'var(--accent)', text: 'var(--text-primary)' },
-  objection_handling:  { bg: 'var(--warning-bg)', border: 'var(--warning-border)', label: 'var(--warning-text)', text: 'var(--text-primary)' },
-  differentiation:     { bg: 'var(--success-bg)', border: 'var(--success-border)', label: 'var(--success-text)', text: 'var(--text-primary)' },
-  close:               { bg: 'var(--bg-card-alt)', border: 'var(--border)', label: 'var(--accent)', text: 'var(--text-primary)' },
-};
-
 // Sections that are always shown in the editor; optional ones appear only when they have content.
 const CORE_KEYS = new Set(['opening', 'positioning', 'discovery_questions', 'value_proposition', 'close']);
 
@@ -259,7 +248,7 @@ export function PitchCard({
     <div className="pitch-card" aria-busy={Boolean(busy)}>
       <div className="pitch-card-header">
         <div className="pitch-card-title">
-          <span style={{ fontSize: '1.2rem' }}><Icon name="mic" /> </span>
+          <span className="deliv-icon" aria-hidden="true"><Icon name="mic" /></span>
           <h3>{PITCH_CARD_TITLE}</h3>
           {modified && <span className="pitch-badge">{headerLabel}</span>}
         </div>
@@ -315,10 +304,9 @@ export function PitchCard({
       <div className="pitch-sections">
         {editing
           ? PITCH_SECTIONS.filter((s) => CORE_KEYS.has(s.key) || sectionToText(content, s).trim() || editing.texts[s.key]).map((s, idx) => {
-              const t = SECTION_THEME[s.key];
               return (
-                <div key={s.key} className="pitch-section" style={{ background: t.bg, border: `1px solid ${t.border}` }}>
-                  <label className="pitch-section-label" htmlFor={`${uid}-edit-${s.key}`} style={{ color: t.label }}>
+                <div key={s.key} className="pitch-section">
+                  <label className="pitch-section-label" htmlFor={`${uid}-edit-${s.key}`}>
                     {idx + 1}. {s.label}{s.list ? ' — one per line' : ''}
                   </label>
                   <textarea
@@ -329,26 +317,24 @@ export function PitchCard({
                     rows={s.list ? Math.max(3, editing.texts[s.key].split('\n').length + 1) : Math.max(3, Math.ceil(editing.texts[s.key].length / 90) + 1)}
                     onChange={(e) => { setEditError(''); updateDraft(updateEditing(editing, s.key, e.target.value)); }}
                     onKeyDown={(e) => { if (e.key === 'Escape' && !isDirty(content, editing)) cancelEdit(); }}
-                    style={{ color: t.text }}
                     spellCheck
                   />
                 </div>
               );
             })
           : visibleSections.map((s, idx) => {
-              const t = SECTION_THEME[s.key];
               const items = takeSegments(s.list ? content[s.key].filter(Boolean).length : 1);
               // While a new version is being revealed, sections appear as their first word does.
               if (revealing && !revealDone && !items.some(Boolean)) return null;
               return (
-                <div key={s.key} className="pitch-section" style={{ background: t.bg, border: `1px solid ${t.border}` }}>
-                  <div className="pitch-section-label" style={{ color: t.label }}>{idx + 1}. {s.label}</div>
+                <div key={s.key} className="pitch-section">
+                  <div className="pitch-section-label">{idx + 1}. {s.label}</div>
                   {s.list ? (
-                    <ul className="pitch-list" style={{ color: t.text }}>
+                    <ul className="pitch-list">
                       {items.map((q, i) => (q ? <li key={i}>{stripCitationTags(q)}</li> : null))}
                     </ul>
                   ) : (
-                    <div className="pitch-text" style={{ color: t.text, fontWeight: s.key === 'close' ? 500 : 400 }}>
+                    <div className="pitch-text">
                       {stripCitationTags(items[0] || '')}
                     </div>
                   )}

@@ -49,7 +49,7 @@ except ImportError:
     pass
 
 from src.generation.scope_gate import NEEDS_GOAL_ERROR, OUTSIDE_LIBRARY_ERROR
-from src.storage import bug_store, deliverable_quota, ingestion_store, library_updates, request_store, review_store
+from src.storage import bug_store, deliverable_quota, ingestion_store, library_updates, profile_store, request_store, review_store
 from src.storage.deliverable_quota import DeliverableQuotaExceeded, UserQuota
 from src.attachments.evidence import MAX_ATTACHMENTS, MAX_TOTAL_CHARS
 from src.attachments.extract import MAX_CHARS_PER_FILE, MAX_FILE_BYTES, AttachmentError, extract_attachment
@@ -131,7 +131,7 @@ def _docs_enabled() -> bool:
 
 _docs = _docs_enabled()
 app = FastAPI(
-    title="Econz RAG API",
+    title="Repository AI API",
     description="Grounded Pitch & Email Assistant API with PPTX rendering, GCS storage, and Cloud SQL history",
     version="2.0.0",
     docs_url="/docs" if _docs else None,
@@ -421,7 +421,7 @@ def serve_ui_redirect():
 def health_check():
     """Liveness probe. Deliberately reveals nothing about configuration (bucket names, which
     credentials are set, ...): this route is public."""
-    return {"status": "ok", "service": "Econz RAG Assistant", "version": "2.0.0"}
+    return {"status": "ok", "service": "Repository AI", "version": "2.0.0"}
 
 
 @app.get("/api/firebase-config")
@@ -527,6 +527,21 @@ def submit_material(req: SubmitMaterialIn, uid: str = Depends(attach_uid)):
 def my_requests(uid: str = Depends(get_current_uid)):
     """What became of the use cases this person asked for: waiting, or handled (with the team's note). Only their own."""
     return {"requests": request_store.my_requests(uid)}
+
+
+class ProfileIn(BaseModel):
+    job_role: str = Field(default="", max_length=200)
+
+
+@app.get("/api/profile")
+def read_profile(uid: str = Depends(get_current_uid)):
+    """The signed-in person's own profile details."""
+    return {"job_role": profile_store.get_role(uid)}
+
+
+@app.put("/api/profile")
+def write_profile(req: ProfileIn, uid: str = Depends(get_current_uid)):
+    return {"job_role": profile_store.set_role(uid, req.job_role)}
 
 
 @app.get("/api/notices")
@@ -936,7 +951,9 @@ def _ingestion_jobs():
     from src.ingestion.web_jobs import JobManager
     if "manager" not in _INGESTION_JOBS:
         _INGESTION_JOBS["manager"] = JobManager(state_factory=_ingestion_state)
-    return _INGESTION_JOBS["manager"]
+    manager = _INGESTION_JOBS["manager"]
+    manager.publisher = _publish_run                 # "publish automatically": the same steps as the Publish button
+    return manager
 
 
 @app.get("/api/admin/ingestion")
@@ -1012,9 +1029,11 @@ def admin_ingestion_upload(req: SourceUploadIn, admin: str = Depends(admin_uid))
         try:
             pdf = base64.b64decode(req.original_pdf_b64, validate=True)
             pdf_name = web_sources.sanitize_filename(req.original_pdf_name)
-            if pdf[:5] == b"%PDF-" and len(pdf) <= 10_000_000 and pdf_name and web_sources.FILENAME_RE.match(pdf_name) and ".." not in pdf_name:
+            is_word = pdf_name.lower().endswith(".docx") and pdf[:2] == b"PK"
+            if (pdf[:5] == b"%PDF-" or is_word) and len(pdf) <= 10_000_000 and pdf_name and web_sources.FILENAME_RE.match(pdf_name) and ".." not in pdf_name:
                 key = f"originals/{result['folder']}/{pdf_name}"
-                _ingestion_state().storage.write(key, pdf, "application/pdf")
+                _ingestion_state().storage.write(
+                    key, pdf, "application/vnd.openxmlformats-officedocument.wordprocessingml.document" if is_word else "application/pdf")
                 result["original_stored"] = key
         except Exception as exc:                                  # the document is already stored: a missing reference copy must not fail it
             print(f"[ingestion] original PDF not kept ({type(exc).__name__}: {exc})")
@@ -1034,30 +1053,41 @@ def admin_ingestion_pdf_convert(req: PdfConvertIn, admin: str = Depends(admin_ui
     fidelity check against the PDF's own text (numbers, invented or dropped wording) and a suggested header; the administrator edits it,
     confirms they compared it with the original, and stores it through the normal upload route.
     """
+    from src.ingestion import docx_to_markdown as d2m
     from src.ingestion import pdf_to_markdown as p2m
     from src.ingestion import web_sources
+
+    def _refuse(why: str) -> HTTPException:
+        print(f"[ingestion] conversion of {req.filename[:120]!r} refused: {why}")
+        return HTTPException(status_code=400, detail=why)
+
     name = web_sources.sanitize_filename(req.filename)
-    if not name or not web_sources.FILENAME_RE.match(name) or ".." in name or not name.lower().endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="The file name must be a plain name ending in .pdf.")
+    extension = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    if extension in ("doc", "ppt"):
+        raise _refuse(f"Old-format .{extension} files cannot be read. Open it, use Save As, choose .{extension}x, and attach that.")
+    if not name or not web_sources.FILENAME_RE.match(name) or ".." in name or extension not in ("pdf", "docx", "pptx", "txt"):
+        raise _refuse("The file name must be a plain name ending in .pdf, .docx, .pptx or .txt.")
     try:
         data = base64.b64decode(req.pdf_b64, validate=True)
     except (binascii.Error, ValueError):
-        raise HTTPException(status_code=400, detail="The PDF could not be read (bad encoding).")
+        raise _refuse("The file could not be read (bad encoding).")
     try:
         folder, label = web_sources.folder_and_label(_ingestion_state().storage, req.industry)
     except Exception as exc:
         print(f"[server] industry lookup failed ({type(exc).__name__}: {exc})")
         folder, label = web_sources.resolve_folder(req.industry, []), ""
     try:
-        draft = p2m.convert(data, name, industry_label=label)
-    except p2m.PdfError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        converter = {"pdf": p2m.convert, "docx": d2m.convert, "pptx": d2m.convert_pptx, "txt": d2m.convert_txt}[extension]
+        draft = converter(data, name, industry_label=label)
+    except p2m.PdfError as exc:                                   # DocError is one of these
+        raise _refuse(str(exc))
     print(f"[ingestion] {_user_contact(admin).get('email', '') or admin} converted {name}: fidelity {draft['fidelity']['status']}")
-    return {**draft, "markdown_filename": name[:-4] + ".md", "industry": folder}
+    return {**draft, "markdown_filename": name.rsplit(".", 1)[0] + ".md", "industry": folder}
 
 
 class IngestionRunIn(BaseModel):
     mode: Literal["check", "apply"] = "apply"
+    publish: bool = False                            # publish the result as soon as an ingestion succeeds
 
 
 @app.post("/api/admin/ingestion/run", status_code=202)
@@ -1065,7 +1095,7 @@ def admin_ingestion_run(req: IngestionRunIn, admin: str = Depends(admin_uid)):
     """Start the real ingestion in the background (apply: the database and a candidate index; check: only what would change)."""
     from src.ingestion.web_jobs import Busy
     try:
-        return _ingestion_jobs().start(req.mode, _user_contact(admin).get("email", "") or admin)
+        return _ingestion_jobs().start(req.mode, _user_contact(admin).get("email", "") or admin, publish=req.publish)
     except Busy as exc:
         raise HTTPException(status_code=409, detail=str(exc))
 
@@ -1088,10 +1118,10 @@ def admin_ingestion_run_seen(run_pk: int, admin: str = Depends(admin_uid)):
 def _new_use_cases_of(run: Dict[str, Any], storage: Any) -> List[Dict[str, str]]:
     """The use cases a finished run added ({"title", "industry"}): its new files, named from the last ingested inventory in the bucket. [] on any problem."""
     try:
-        report = json.loads(run.get("report") or "{}")
-        if report.get("first_run"):
+        summary = run.get("summary") or {}         # the run's own record; its "report" is the readable text, not data
+        if summary.get("first_run"):
             return []          # the first run from a new service lists EVERY existing file as new: that is not news for the users
-        new_keys = list(((report.get("files") or {}).get("new")) or [])
+        new_keys = list(summary.get("new_files") or [])
         if not new_keys:
             return []
         raw = storage.read("ingestion/baseline/source_inventory.json")
@@ -1138,12 +1168,21 @@ def admin_ingestion_promote(req: IngestionPromoteIn, admin: str = Depends(admin_
         raise HTTPException(status_code=404, detail="That run has no index waiting to be made live.")
     who = _user_contact(admin).get("email", "") or admin
     try:
-        entry = live_index.promote(run["run_id"], _ingestion_state(), who)
+        entry = _publish_run(req.run_pk, who)
     except live_index.PromotionError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    ingestion_store.mark_promoted(req.run_pk, who)
-    _announce_new_use_cases(run)
     return {"live": entry}
+
+
+def _publish_run(run_pk: int, who: str) -> Dict[str, Any]:
+    """Make a finished run's index live, record it and announce what is new. Raises PromotionError when it is not safe."""
+    from src.ingestion import live_index
+    run = ingestion_store.get_run(run_pk)
+    retired = int(((run.get("summary") or {}).get("candidate") or {}).get("retired") or 0)
+    entry = live_index.promote(run["run_id"], _ingestion_state(), who, retired=retired)
+    ingestion_store.mark_promoted(run_pk, who)
+    _announce_new_use_cases(run)
+    return entry
 
 
 @app.post("/api/admin/ingestion/rollback")
@@ -1185,26 +1224,6 @@ def _case_library_badge(cited_items) -> str:
     if any((getattr(i, "doc_type", "") or "").lower() in _CASE_STUDY_DOC_TYPES for i in cited_items):
         return "Grounded Case Library"
     return "Capability overview"
-
-
-def _uncovered_documents_markdown(evidence_items, cited_chunk_ids) -> str:
-    """
-    For a complete-list answer: the documents that were retrieved but that the model did not cite.
-    Appending them deterministically means a "list all" answer can never silently omit a document
-    just because the model chose not to mention it.
-    """
-    cited_docs = {i.document_id for i in evidence_items if i.chunk_id in cited_chunk_ids}
-    titles, seen = [], set()
-    for item in evidence_items:
-        if item.document_id in cited_docs or item.document_id in seen:
-            continue
-        seen.add(item.document_id)
-        title = (item.document_title or item.document_id or "").strip()
-        if title:
-            titles.append(title)
-    if not titles:
-        return ""
-    return "### Also in the knowledge base\n" + "\n".join(f"- {title}" for title in titles[:25])
 
 
 from src.generation.render_markdown import render_sections_markdown as _render_sections_markdown  # noqa: E402
@@ -1518,7 +1537,7 @@ def _assemble_turn_response(
                 _label = "use cases" if grounded.intent == "USE_CASE_DISCOVERY" else "items"
                 _extra = paging_footer(_paging, _titles, _label)
             else:
-                _extra = _uncovered_documents_markdown(evidence_items, cited_chunk_ids)
+                _extra = ""                    # the chat never lists source documents
             if _extra:
                 markdown_body = f"{markdown_body}\n\n{_extra}".strip()
 
@@ -2176,8 +2195,9 @@ def view_source(filename: str, t: Optional[str] = None):
 @app.get("/api/download/{filename}")
 def download_artifact(filename: str, t: Optional[str] = None):
     """
-    Serve generated .pptx or .docx files via a short-lived GCS signed URL (302 redirect)
-    or local file fallback. Requires a link token from /api/links/download/{filename}.
+    Send a generated .pptx or .docx as a download. Requires a link token from /api/links/download/{filename}.
+    The app reads the file itself (the copy it just built, else the bucket) and returns it. It used to redirect to a storage address:
+    without a signing key that address only works for people with direct bucket access, so everyone else got "access denied".
     """
     safe_name = _safe_filename(filename)
     if not (safe_name.endswith(".pptx") or safe_name.endswith(".docx")):
@@ -2185,25 +2205,21 @@ def download_artifact(filename: str, t: Optional[str] = None):
     if verify_link_token(t, "download", safe_name) is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired link.")
 
-    subfolder = "outputs/pptx" if safe_name.endswith(".pptx") else "outputs/docx"
-    gcs_uri = f"gs://{GCS_BUCKET}/{subfolder}/{safe_name}"
-
-    try:
-        signed_url = generate_download_signed_url(gcs_uri, filename=safe_name, expiration_minutes=15)
-        return RedirectResponse(url=signed_url, status_code=302)
-    except Exception as e:
-        print(f"[download] GCS signed URL fallback for {safe_name}: {e}")
-        # Local temp fallback
-        temp_dir = Path(tempfile.gettempdir()) / ("econz_pptx_outputs" if safe_name.endswith(".pptx") else "econz_docx_outputs")
-        local_file = temp_dir / safe_name
-        if local_file.exists():
-            from fastapi.responses import FileResponse
-            return FileResponse(
-                path=str(local_file),
-                filename=safe_name,
-                media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation" if safe_name.endswith(".pptx") else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            )
-        raise HTTPException(status_code=404, detail="File not found.")
+    is_deck = safe_name.endswith(".pptx")
+    media_type = ("application/vnd.openxmlformats-officedocument.presentationml.presentation" if is_deck
+                  else "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+    headers = {"Content-Disposition": f'attachment; filename="{safe_name}"', "Cache-Control": "private, no-store"}
+    local_file = Path(tempfile.gettempdir()) / ("econz_pptx_outputs" if is_deck else "econz_docx_outputs") / safe_name
+    if local_file.is_file():
+        data = local_file.read_bytes()
+    else:                                          # another instance built it, or this one restarted
+        try:
+            from src.storage.gcs_storage import download_pdf_bytes
+            data = download_pdf_bytes(f"gs://{GCS_BUCKET}/{'outputs/pptx' if is_deck else 'outputs/docx'}/{safe_name}")
+        except Exception as exc:
+            print(f"[download] {safe_name} not available ({type(exc).__name__}: {exc})")
+            raise HTTPException(status_code=404, detail="This file is no longer available. Ask for it again.")
+    return Response(content=data, media_type=media_type, headers=headers)
 
 
 @app.get("/api/preview-email/{filename}")

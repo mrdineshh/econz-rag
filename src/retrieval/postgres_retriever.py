@@ -105,6 +105,7 @@ def hydrate_chunks_from_postgres(
                 dc_rows = cur.fetchall()
                 for r in dc_rows:
                     if hasattr(r, "keys"):
+                        r = r if hasattr(r, "get") else dict(r)      # a SQLite row has keys but no .get
                         cid = r["chunk_id"]
                         doc_id = r.get("doc_id", "")
                         c = {

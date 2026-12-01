@@ -69,12 +69,16 @@ def build_qdrant_filter(filters: Optional[Dict[str, Any]]) -> Optional[Filter]:
                     if v in INDUSTRY_SYNONYMS:
                         synonyms.extend(INDUSTRY_SYNONYMS[v])
                     else:
-                        synonyms.append(str(v))
+                        # Unknown industry (newly added via admin panel) — search both canonical and slug variants
+                        from src.retrieval.industry_loader import auto_alias
+                        synonyms.extend(auto_alias(str(v)))
             else:
                 if value in INDUSTRY_SYNONYMS:
                     synonyms.extend(INDUSTRY_SYNONYMS[value])
                 else:
-                    synonyms.append(str(value))
+                    # Unknown industry (newly added via admin panel) — search both canonical and slug variants
+                    from src.retrieval.industry_loader import auto_alias
+                    synonyms.extend(auto_alias(str(value)))
             # Unique while preserving order
             unique_synonyms = list(dict.fromkeys(synonyms))
             if len(unique_synonyms) == 1:

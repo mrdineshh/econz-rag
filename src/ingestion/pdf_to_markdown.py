@@ -20,13 +20,19 @@ from __future__ import annotations
 
 import io
 import re
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional, Tuple
 
 MAX_PDF_BYTES = 10_000_000
-MAX_PAGES = 40
-MAX_OUTPUT_TOKENS = 16384     # a faithful draft of a 40-page PDF fits; a runaway is cut off here instead of running to the model's limit
-MIN_PRECISION = 0.93          # share of the draft's words that are found in the PDF (below this, something may have been invented)
-MIN_COVERAGE = 0.85           # share of the PDF's words found in the draft (below this, something may have been dropped)
+MAX_PAGES = 60                # converted in parts, in parallel, so the request finishes within the service's 5-minute limit
+BATCH_PAGES = 8               # pages per model call
+BATCH_WORKERS = 4             # parts converted at the same time
+MAX_OUTPUT_TOKENS = 32768     # per model call (one part)
+MIN_PRECISION = 0.85          # share of the draft's words that are found in the PDF (below this, something may have been invented)
+MIN_COVERAGE = 0.75           # share of the PDF's words found in the draft (below this, something may have been dropped)
+# Thresholds lowered from 0.93/0.85 → 0.85/0.75 to handle table-heavy PDFs:
+# Gemini reformats tables as Markdown (column headers, pipes) which causes
+# word-level diff mismatches even when content is faithfully transcribed.
 
 _WORD_RE = re.compile(r"[a-z][a-z'\-]{3,}")
 _NUMBER_RE = re.compile(r"\d[\d,]*(?:\.\d+)?%?")
@@ -208,13 +214,13 @@ def is_runaway(text: str, finish_reason: Any) -> bool:
     return "MAX_TOKENS" in str(finish_reason or "").upper() or bool(_RUN_RE.search(text or ""))
 
 
-def _transcribe(client: Any, model: str, data: bytes, filename: str, allow_tables: bool) -> Tuple[str, Any]:
+def _transcribe(client: Any, model: str, data: bytes, filename: str, allow_tables: bool, note: str = "") -> Tuple[str, Any]:
     from google.genai import types
     from src.utils.gemini_client import thinking_kwargs
     response = client.models.generate_content(
         model=model,
         contents=[types.Part.from_bytes(data=data, mime_type="application/pdf"),
-                  f"Convert this PDF (file name: {filename}) into the Markdown document described in your instructions."],
+                  f"Convert this PDF (file name: {filename}) into the Markdown document described in your instructions.{note}"],
         config=types.GenerateContentConfig(
             system_instruction=TRANSCRIBE_PROMPT + ("" if allow_tables else NO_TABLES_RULE), temperature=0.0,
             max_output_tokens=MAX_OUTPUT_TOKENS, http_options=types.HttpOptions(timeout=120000), **thinking_kwargs(model)),
@@ -256,6 +262,61 @@ def suggest_header(markdown: str, filename: str, industry_label: str = "") -> Di
             "primary_audience": suggestion.get("primary_audience", ""), "tags": [], "last_updated": suggestion.get("last_updated", "")}
 
 
+def split_pdf(data: bytes, batch_pages: int) -> List[bytes]:
+    """The PDF cut into smaller PDFs of at most `batch_pages` pages, in order."""
+    from pypdf import PdfReader, PdfWriter
+    reader = PdfReader(io.BytesIO(data))
+    parts: List[bytes] = []
+    for start in range(0, len(reader.pages), batch_pages):
+        writer = PdfWriter()
+        for page in reader.pages[start:start + batch_pages]:
+            writer.add_page(page)
+        buffer = io.BytesIO()
+        writer.write(buffer)
+        parts.append(buffer.getvalue())
+    return parts
+
+
+def _part_note(number: int, total: int) -> str:
+    if number == 1:
+        return f" These are the first pages of a longer document (part 1 of {total}); stop where the pages stop."
+    return (f" These are part {number} of {total} of a longer document. Do NOT write a '# ' title line. If the first lines continue the "
+            "previous part's section, start with that text and add no heading for it.")
+
+
+def _without_title(markdown: str) -> str:
+    """A later part sometimes writes the document title again: drop '# ' lines (not '## ')."""
+    return "\n".join(line for line in markdown.splitlines() if not line.startswith("# "))
+
+
+def _transcribe_part(client: Any, model: str, data: bytes, filename: str, note: str) -> Tuple[str, bool]:
+    """One model call (two when the first loops). Returns (markdown, retried)."""
+    retried = False
+    try:
+        raw, finish = _transcribe(client, model, data, filename, allow_tables=True, note=note)
+        if is_runaway(raw, finish):                       # a loop: once more, without tables (the usual cause)
+            retried = True
+            raw, finish = _transcribe(client, model, data, filename, allow_tables=False, note=note)
+    except Exception as exc:
+        raise PdfError(f"The conversion failed ({type(exc).__name__}). Try again, or attach the file as Markdown.") from exc
+    if is_runaway(raw, finish):
+        raise PdfError("The conversion did not finish cleanly, even on a second try. Attach the file as Markdown instead.")
+    return clean_markdown(raw), retried
+
+
+def _transcribe_all(client: Any, model: str, data: bytes, filename: str, pages: int) -> Tuple[str, bool]:
+    """A short PDF in one call; a long one in parts, several at a time, joined in page order. Any part failing fails the whole file."""
+    if pages <= BATCH_PAGES:
+        return _transcribe_part(client, model, data, filename, "")
+    parts = split_pdf(data, BATCH_PAGES)
+    with ThreadPoolExecutor(max_workers=BATCH_WORKERS) as pool:
+        results = list(pool.map(
+            lambda item: _transcribe_part(client, model, item[1], filename, _part_note(item[0], len(parts))),
+            enumerate(parts, 1)))
+    texts = [results[0][0]] + [_without_title(text) for text, _retried in results[1:]]
+    return "\n\n".join(text.strip() for text in texts if text.strip()) + "\n", any(retried for _text, retried in results)
+
+
 def convert(data: bytes, filename: str, client: Any = None, model: Optional[str] = None, industry_label: str = "") -> Dict[str, Any]:
     """
     Convert a PDF to a draft. Returns {markdown, header: {title, doc_type, primary_audience, tags, last_updated}, fidelity, pages, retried}.
@@ -267,16 +328,7 @@ def convert(data: bytes, filename: str, client: Any = None, model: Optional[str]
 
     client = client or get_gemini_client()
     model = model or cfg.GENERATION_MODEL
-    retried = False
-    try:
-        raw, finish = _transcribe(client, model, data, filename, allow_tables=True)
-        if is_runaway(raw, finish):                       # a loop: once more, without tables (the usual cause)
-            retried = True
-            raw, finish = _transcribe(client, model, data, filename, allow_tables=False)
-    except Exception as exc:
-        raise PdfError(f"The conversion failed ({type(exc).__name__}). Try again, or attach the file as Markdown.") from exc
-    if is_runaway(raw, finish):
-        raise PdfError("The conversion did not finish cleanly, even on a second try. Attach the file as Markdown instead.")
+    raw, retried = _transcribe_all(client, model, data, filename, pages)
     # order matters: an empty subtitle heading must stop being a '## ' first, or it hides that the real first section is a '### '
     markdown = promote_first_section(tidy_empty_sections(clean_markdown(raw)))
     if len(markdown) < 40:

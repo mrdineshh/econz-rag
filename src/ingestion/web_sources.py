@@ -232,6 +232,25 @@ def _write_header(metadata: Dict[str, Any], body: str) -> str:
 
 # ── Check and store ───────────────────────────────────────────────────────────
 
+def _check_chunks(metadata: Dict[str, Any], object_name: str, text: str) -> List[str]:
+    """
+    Split the file the way the ingestion will, so a file that would add nothing is refused now instead of being skipped later.
+    Returns warnings about text that would be left out.
+    """
+    from src.ingestion.markdown_chunker import chunk_document
+    record = {**metadata, "document_id": "upload_check", "object_name": object_name, "source_uri": object_name,
+              "content_hash": "upload_check", "last_updated": str(metadata.get("last_updated"))}
+    try:
+        chunks, notes = chunk_document(record, text)
+    except Exception as exc:
+        raise SourceError([f"This file cannot be split into sections ({type(exc).__name__}: {exc})."]) from exc
+    if not chunks:
+        raise SourceError(["This file would add nothing: it needs at least one '## ' section heading with text under it."])
+    if any("Orphan content" in note for note in notes):
+        return ["Text above the first '## ' heading will not be searchable. Move it under a '## ' heading if it matters."]
+    return []
+
+
 def validate(filename: str, data: bytes, industry: str, known_industries: Optional[List[str]] = None,
              header: Optional[Dict[str, Any]] = None, labels: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     """
@@ -250,8 +269,10 @@ def validate(filename: str, data: bytes, industry: str, known_industries: Option
         ext = name.rsplit(".", 1)[-1].lower() if "." in name else "no extension"
         errors.append(f"Only Markdown (.md) files can be ingested; this is {ext!r}. A PDF is converted to a Markdown draft for you to review "
                       "first (attach it in the panel); other formats are not supported.")
-    if not folder or not SLUG_RE.match(folder):
+    if not folder:
         errors.append("Choose the industry this file belongs to.")
+    elif not SLUG_RE.match(folder):
+        errors.append("The industry name must be between 2 and 41 characters once spaces and symbols are turned into dashes.")
     if not data:
         errors.append("The file is empty.")
     if len(data) > MAX_BYTES:
@@ -304,9 +325,7 @@ def validate(filename: str, data: bytes, industry: str, known_industries: Option
     header_errors, warnings = _validate_frontmatter(metadata, folder, object_name)
     if header_errors:
         raise SourceError(header_errors)
-    warnings = warnings_pre + warnings
-    if "##" not in body:
-        warnings.append("The body has no '## ' section headings, so it will be one chunk at most (the pipeline chunks by section).")
+    warnings = warnings_pre + warnings + _check_chunks(metadata, object_name, text)
     if known_industries is not None and folder not in known_industries:
         warnings.append(f"'{folder}' is a new industry folder (existing: {', '.join(known_industries) or 'none'}).")
     return {"object_name": object_name, "folder": folder, "warnings": warnings, "header_added": header_added,

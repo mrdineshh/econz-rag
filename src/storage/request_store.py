@@ -458,10 +458,12 @@ def my_requests(user_id: str, limit: int = 20) -> List[Dict[str, Any]]:
             p = _ph(conn)
             cur = conn.cursor()
             cur.execute(
-                f"SELECT id, request, status, admin_note, created_at, last_asked_at, handled_at FROM use_case_requests "
+                f"SELECT id, request, outcome, status, admin_note, created_at, last_asked_at, handled_at FROM use_case_requests "
                 f"WHERE user_id = {p} ORDER BY COALESCE(handled_at, last_asked_at) DESC, id DESC LIMIT {max(1, min(int(limit), 50))}", (user_id,))
             return [{
                 "id": int(r["id"]), "request": r["request"], "status": r["status"],
+                # how it got here: the person sent it, rated an answer, or the assistant logged it because the library had nothing
+                "source": {"proposed": "sent", "feedback": "rating"}.get(r["outcome"], "automatic"),
                 "note": (r["admin_note"] or "") if r["status"] == "handled" else "",
                 "asked_at": _text(r["last_asked_at"] or r["created_at"]), "handled_at": _text(r["handled_at"]),
             } for r in _rows(cur)]

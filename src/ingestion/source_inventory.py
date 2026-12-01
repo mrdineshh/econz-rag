@@ -68,6 +68,11 @@ KNOWN_DOC_TYPES: frozenset[str] = frozenset(
         "email-templates",
         "call-pitch-script",
         "company-overview",
+        # Extended types supported by the chunker (alias to technical-overview strategy)
+        "technical-reference",
+        "solution-overview",
+        "product-overview",
+        "architecture-overview",
     }
 )
 

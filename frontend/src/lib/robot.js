@@ -7,6 +7,8 @@
 
 export const MOODS = ['idle', 'read', 'search', 'check', 'write', 'think', 'wave'];
 
+import { BRAND } from './brand.js';
+
 /** The mood for a pipeline stage; anything unknown just thinks. */
 export function moodForStage(stage) {
   switch (String(stage || '').toLowerCase()) {
@@ -29,12 +31,12 @@ export function moodForComposer({ generating = false, stage = '', typing = false
   return typing || reading ? 'read' : 'idle';
 }
 
-export const GREETING = "Hi! I'm Econz, your AI assistant. How can I help you today?";
+export const GREETING = `Hi! I'm your ${BRAND.name} assistant. How can I help you today?`;
 
 const SAYS = {
   idle: GREETING,
   read: 'Reading your message to understand what you need.',
-  search: 'Looking through the Econz library.',
+  search: 'Looking through the library.',
   check: 'Checking what the library really covers, so nothing is made up.',
   write: 'Writing your answer and checking it against the library.',
   think: 'Working on it.',

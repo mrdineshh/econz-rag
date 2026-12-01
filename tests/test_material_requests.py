@@ -178,25 +178,25 @@ def updates(server_module):
 
 def test_the_use_cases_a_run_added_are_listed_with_name_and_industry():
     from api.server import _new_use_cases_of
-    report = {"files": {"new": ["hr-agent", "sources/retail/loyalty.md", "unknown-doc"], "changed": ["sources/bfsi/old.md"]}}
+    summary = {"new_files": ["hr-agent", "sources/retail/loyalty.md", "unknown-doc"], "changed_files": ["sources/bfsi/old.md"]}
     inventory = [{"document_id": "hr-agent", "object_name": "sources/hr/hr_agent.md", "title": "HR Recruitment Agent", "industry": "Human Resources"},
                  {"document_id": "loy", "object_name": "sources/retail/loyalty.md", "title": "Loyalty Personalisation", "industry": "Retail"}]
     storage = SimpleNamespace(read=lambda name: json.dumps(inventory).encode())
-    got = _new_use_cases_of({"report": json.dumps(report)}, storage)
+    got = _new_use_cases_of({"summary": summary, "report": "INGESTION APPLY  (the readable report)"}, storage)
     assert got[0] == {"title": "HR Recruitment Agent", "industry": "Human Resources"}
     assert got[1] == {"title": "Loyalty Personalisation", "industry": "Retail"}
     assert got[2]["title"] == "Unknown Doc"                                                         # not in the inventory: named from its key
-    assert _new_use_cases_of({"report": "not json"}, storage) == [] and _new_use_cases_of({"report": json.dumps({"files": {"new": []}})}, storage) == []
+    assert _new_use_cases_of({}, storage) == [] and _new_use_cases_of({"summary": {"new_files": []}}, storage) == []
 
 
 def test_the_first_run_from_a_new_service_announces_nothing():
     # that run lists every existing file as "new": telling everyone about 50 old use cases would be wrong
     from api.server import _new_use_cases_of
-    report = {"first_run": True, "files": {"new": ["hr-agent", "loy"]}}
+    summary = {"first_run": True, "new_files": ["hr-agent", "loy"]}
     storage = SimpleNamespace(read=lambda name: json.dumps([{"document_id": "hr-agent", "title": "HR Agent", "industry": "HR"}]).encode())
-    assert _new_use_cases_of({"report": json.dumps(report)}, storage) == []
-    report["first_run"] = False
-    assert [i["title"] for i in _new_use_cases_of({"report": json.dumps(report)}, storage)][0] == "HR Agent"
+    assert _new_use_cases_of({"summary": summary}, storage) == []
+    summary["first_run"] = False
+    assert [i["title"] for i in _new_use_cases_of({"summary": summary}, storage)][0] == "HR Agent"
 
 
 def test_users_see_what_is_new_once(server_module):
@@ -248,7 +248,7 @@ def test_rolling_a_run_back_removes_its_notices(server_module):
 def test_announcing_never_breaks_a_promotion(server_module, monkeypatch):
     from api import server
     monkeypatch.setattr(server, "_ingestion_state", lambda: (_ for _ in ()).throw(RuntimeError("bucket down")))
-    server._announce_new_use_cases({"report": "{}", "run_id": "r"})                                  # does not raise
+    server._announce_new_use_cases({"summary": {"new_files": ["x"]}, "run_id": "r"})                                  # does not raise
     assert library_updates.notices_for("u9")["recent"] == []
 
 

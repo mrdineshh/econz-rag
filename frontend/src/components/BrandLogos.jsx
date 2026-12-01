@@ -2,7 +2,7 @@
  * src/components/BrandLogos.jsx
  *
  * Third-party brand marks, drawn once. Their colours belong to Google (they are the official logo colours), so they are the one place in the app
- * where colours are not taken from the Econz palette. Every screen that shows the Drive or Google mark imports it from here.
+ * where colours are not taken from the app's palette. Every screen that shows the Drive or Google mark imports it from here.
  */
 export function DriveLogo({ size = 18 }) {
   return (

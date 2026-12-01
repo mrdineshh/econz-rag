@@ -169,7 +169,7 @@ def test_unknown_runs_are_404(server_module, bucket):
 
 def test_making_a_result_live_records_it_and_a_refusal_is_a_clear_400(server_module, bucket, monkeypatch):
     pk = admin(server_module).post("/api/admin/ingestion/run", json={"mode": "apply"}).json()["id"]
-    monkeypatch.setattr(live_index, "promote", lambda run_id, state, who="": {"run_id": run_id, "points": 1536, "promoted_by": who})
+    monkeypatch.setattr(live_index, "promote", lambda run_id, state, who="", retired=0: {"run_id": run_id, "points": 1536, "promoted_by": who})
     res = admin(server_module).post("/api/admin/ingestion/promote", json={"run_pk": pk})
     assert res.status_code == 200 and res.json()["live"]["run_id"] == "20261118_101500"
     assert res.json()["live"]["promoted_by"] == "vaishnavi.n@econz.net"                  # who made it live is recorded (the admin's email)
@@ -181,7 +181,7 @@ def test_making_a_result_live_records_it_and_a_refusal_is_a_clear_400(server_mod
     ingestion_store.finish_run(pk2, status="succeeded", result="APPLIED (candidate index ready)", exit_code=0, candidate_key="k", candidate_points=5)
     ingestion_store.set_run_id(pk2, "r2")
 
-    def refuse(run_id, state, who=""):
+    def refuse(run_id, state, who="", retired=0):
         raise live_index.PromotionError("The candidate has fewer points than the live index.")
     monkeypatch.setattr(live_index, "promote", refuse)
     bad = admin(server_module).post("/api/admin/ingestion/promote", json={"run_pk": pk2})

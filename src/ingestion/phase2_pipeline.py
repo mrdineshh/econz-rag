@@ -133,6 +133,17 @@ def run_phase2(
     all_warnings: list[str] = []
     processing_errors: list[dict] = []
     doc_chunk_counts: dict[str, int] = {}
+    # Files whose CONTENT cannot be chunked. They are left out and reported; one bad file must not stop every other file.
+    # (A failed download is different: it may be temporary, so it still stops the run.)
+    skipped_documents: list[dict] = []
+
+    def _skip(record: dict, reason: str) -> None:
+        logger.warning("    SKIPPED %s: %s", record["document_id"], reason)
+        skipped_documents.append({
+            "document_id": record["document_id"],
+            "file": record.get("object_name") or record["source_uri"],
+            "reason": reason,
+        })
 
     for i, record in enumerate(valid_records, 1):
         doc_id = record["document_id"]
@@ -160,13 +171,12 @@ def run_phase2(
         try:
             chunks, warnings = chunk_document(record, raw_text)
         except Exception as exc:
-            msg = f"Chunking failed for {doc_id}: {exc}"
-            logger.error(msg)
-            processing_errors.append({
-                "document_id": doc_id,
-                "source_uri": source_uri,
-                "reason": msg,
-            })
+            _skip(record, f"it could not be split into sections ({type(exc).__name__}: {exc})")
+            continue
+
+        if not chunks:
+            _skip(record, "it produced no content: it needs at least one '## ' section heading with text under it")
+            all_warnings.extend(warnings)
             continue
 
         all_chunks.extend(chunks)
@@ -183,7 +193,11 @@ def run_phase2(
 
     # ── Step 3: Validate ──────────────────────────────────────────────────────
     logger.info("[2/3] Validating %d chunks...", len(all_chunks))
-    validation = validate_chunks(all_chunks, valid_records)
+    skipped_ids = {s["document_id"] for s in skipped_documents}
+    validation = validate_chunks(all_chunks, [r for r in valid_records if r["document_id"] not in skipped_ids])
+    if skipped_documents and not all_chunks:
+        validation["errors"].append("Every document was skipped: there is nothing to ingest")
+        validation["is_valid"] = False
 
     for e in validation["errors"]:
         logger.error("  VALIDATION ERROR: %s", e)
@@ -226,6 +240,7 @@ def run_phase2(
             "chunks_generated": len(all_chunks),
             "validation_passed": validation["is_valid"],
             "validation_errors": validation["errors"],
+            "skipped_documents": skipped_documents,
         },
         output_dir=output_dir,
     )
