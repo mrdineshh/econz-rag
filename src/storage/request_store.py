@@ -332,6 +332,26 @@ def record_request(user_id: str, user_email: str, user_name: str, request: str, 
         return None
 
 
+def get_request(request_id: int) -> Optional[Dict[str, Any]]:
+    """One request's owner, wording and how often it was asked (to tell the right people). None when it cannot be read."""
+    try:
+        conn = get_db_connection()
+        try:
+            _ensure_tables(conn)
+            cur = conn.cursor()
+            cur.execute(f"SELECT user_email, user_name, request, asked_count, status FROM use_case_requests WHERE id = {_ph(conn)}", (int(request_id),))
+            rows = _rows(cur)
+        finally:
+            conn.close()
+    except Exception as exc:
+        print(f"[request_store] request not read ({type(exc).__name__}: {exc})")
+        return None
+    if not rows:
+        return None
+    r = rows[0]
+    return {"user_email": r["user_email"], "user_name": r["user_name"], "request": r["request"], "asked_count": int(r["asked_count"]), "status": r["status"]}
+
+
 def update_brief(request_id: int, subject: str, brief: str) -> None:
     """Replace the quick fallback brief with the model's (written a moment later, off the user's path). Never raises."""
     try:

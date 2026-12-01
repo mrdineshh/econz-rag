@@ -1,17 +1,19 @@
 /**
  * src/components/ConsoleTabs.jsx
- * The admin console's tabs. One console, three pages (knowledge, requests, bugs); the server refuses everyone who is not an administrator.
+ * The admin console's tabs. One console, five pages (knowledge, requests, bugs, users, system health); the server refuses everyone who is not an administrator.
  */
 
 import { Icon } from './Icon.jsx';
 import { ingestionBadge } from '../lib/ingestion.js';
 
-export function ConsoleTabs({ tab, onTab, openRequests = 0, openBugs = 0, ingestion = null }) {
+export function ConsoleTabs({ tab, onTab, openRequests = 0, openBugs = 0, ingestion = null, openHealth = 0 }) {
   const badge = ingestionBadge(ingestion);
   const tabs = [
     { key: 'ingestion', icon: 'layers', label: 'Knowledge', count: badge?.text, countLabel: badge?.label },
     { key: 'requests', icon: 'inbox', label: 'Requests', count: openRequests || null, countLabel: `${openRequests} waiting` },
     { key: 'bugs', icon: 'bug', label: 'Bug reports', count: openBugs || null, countLabel: `${openBugs} open` },
+    { key: 'users', icon: 'users', label: 'Users' },
+    { key: 'health', icon: 'pulse', label: 'System health', count: openHealth || null, countLabel: `${openHealth} serious issues` },
   ];
   return (
     <nav className="console-tabs" aria-label="Admin console">

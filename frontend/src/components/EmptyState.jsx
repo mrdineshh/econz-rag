@@ -3,16 +3,22 @@
  * Welcome screen: a short greeting and four starting points. Wording lives in lib/uiText.js.
  */
 
+import { Fragment } from 'react';
 import { WELCOME } from '../lib/uiText.js';
 import { Icon } from './Icon.jsx';
 import { BrandMark } from './Brand.jsx';
+import { BRAND } from '../lib/brand.js';
 
 export function EmptyState({ onSelectPrompt }) {
   return (
     <div className="empty-state" role="region" aria-label="Welcome screen">
       <BrandMark className="empty-state-mark" />
 
-      <h1 className="empty-state-heading">{WELCOME.heading}</h1>
+      <h1 className="empty-state-heading">
+        {WELCOME.heading.split(BRAND.name).map((part, i) => (
+          <Fragment key={part}>{i > 0 && <span className="brand-word">{BRAND.name}</span>}{part}</Fragment>
+        ))}
+      </h1>
       <p className="empty-state-subheading">{WELCOME.subheading}</p>
 
       <div className="empty-state-grid" role="list">

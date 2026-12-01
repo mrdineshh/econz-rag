@@ -7,7 +7,7 @@
 import { useState } from 'react';
 import { Icon } from './Icon.jsx';
 
-export function TopBar({ activeSession, onToggleSidebar, onRenameSession, alert = false, page = null, onBack }) {
+export function TopBar({ activeSession, onToggleSidebar, onRenameSession, alert = false, page = null, onBack, actions = null }) {
   const [editing, setEditing] = useState(false);
   const [titleInput, setTitleInput] = useState('');
 
@@ -61,6 +61,7 @@ export function TopBar({ activeSession, onToggleSidebar, onRenameSession, alert 
           </div>
         )}
       </div>
+      {actions ? <div className="top-bar-right">{actions}</div> : null}
     </header>
   );
 }

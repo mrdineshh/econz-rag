@@ -24,6 +24,7 @@ import re
 import tempfile
 import threading
 import time
+import traceback
 import uuid
 from pathlib import Path
 from urllib.parse import quote
@@ -49,7 +50,9 @@ except ImportError:
     pass
 
 from src.generation.scope_gate import NEEDS_GOAL_ERROR, OUTSIDE_LIBRARY_ERROR
-from src.storage import bug_store, deliverable_quota, ingestion_store, library_updates, profile_store, request_store, review_store
+from src.storage import bug_store, deliverable_quota, ingestion_store, library_updates, notification_store, profile_store, request_store, review_store, user_store
+from src.health import checks as health_checks, monitor, store as health_store
+from api.team_routes import build_router
 from src.storage.deliverable_quota import DeliverableQuotaExceeded, UserQuota
 from src.attachments.evidence import MAX_ATTACHMENTS, MAX_TOTAL_CHARS
 from src.attachments.extract import MAX_CHARS_PER_FILE, MAX_FILE_BYTES, AttachmentError, extract_attachment
@@ -184,6 +187,45 @@ async def add_security_and_cache_headers(request: Request, call_next):
     return response
 
 
+# ── System health: failed and slow requests ───────────────────────────────────
+
+SLOW_REQUEST_SECONDS = 8.0
+# Slow by nature: answers, file reading, ingestion and the checks. The assistant's own time is recorded with each question.
+_SLOW_BY_NATURE = ("/api/generate", "/api/deliverable", "/api/attachments", "/api/admin/ingestion", "/api/admin/health",
+                   "/api/conversation", "/api/requests/submit-material", "/api/drive")
+
+
+def _route_name(request: Request) -> str:
+    """The route as written ("/api/sessions/{session_id}"), so one problem groups across ids."""
+    return getattr(request.scope.get("route"), "path", "") or re.sub(r"/[0-9A-Za-z_-]{12,}(?=/|$)|/\d+(?=/|$)", "/:id", request.url.path)
+
+
+@app.middleware("http")
+async def watch_requests(request: Request, call_next):
+    path = request.url.path
+    if not path.startswith("/api/") or path == "/api/health/client":
+        return await call_next(request)
+    started = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        monitor.count_request(True)
+        monitor.record_exception("server", "server_error", f"{request.method} {_route_name(request)}", exc,
+                                 user=getattr(request.state, "email", ""), trace=traceback.format_exc(limit=12))
+        raise
+    seconds = time.perf_counter() - started
+    failed = response.status_code >= 500
+    monitor.count_request(failed)
+    if failed:
+        title = f"{request.method} {_route_name(request)} answered {response.status_code}"
+        monitor.record("server", "server_error", title, title, user=getattr(request.state, "email", ""), key=title)
+    elif seconds > SLOW_REQUEST_SECONDS and not path.startswith(_SLOW_BY_NATURE):
+        title = f"{request.method} {_route_name(request)} is slow"
+        monitor.record("server", "slow_request", title, f"took {seconds:.1f} seconds", user=getattr(request.state, "email", ""), key=title)
+    health_checks.run_if_due()
+    return response
+
+
 # ── Auth Dependency ────────────────────────────────────────────────────────────
 
 # Name and email of recently authenticated users (from their verified ID token), used as the
@@ -260,7 +302,37 @@ async def get_current_uid(request: Request) -> str:
                 detail="This workspace is only available to Econz accounts.",
             )
     _remember_contact(uid, decoded)
+    email = _VERIFIED_EMAILS.get(uid, "")
+    request.state.email = email
+    if email and await asyncio.to_thread(_user_status, email, uid, _user_contact(uid).get("name", "")) == "deleted":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Your access to this workspace has been removed. Ask an administrator to restore it.")
     return uid
+
+
+# email -> (status, when it was read, when the sign-in was last written down). Changes on the users page drop the entry at once.
+_USER_STATE: Dict[str, tuple] = {}
+_USER_STATE_SECONDS = 15
+_USER_SEEN_SECONDS = 300
+
+
+def _user_status(email: str, uid: str, name: str) -> str:
+    """"active" or "deleted". Also keeps the person on the users page. If the database cannot be read, the last known answer stands."""
+    now = time.monotonic()
+    cached = _USER_STATE.get(email)
+    if cached and now - cached[1] < _USER_STATE_SECONDS:
+        return cached[0]
+    try:
+        if cached is None or now - cached[2] > _USER_SEEN_SECONDS:
+            record, recorded = user_store.seen(email, uid, name, cfg.ADMIN_EMAILS), now
+        else:
+            record, recorded = user_store.get(email), cached[2]
+    except Exception as exc:
+        print(f"[auth] user record not read ({type(exc).__name__}: {exc})")
+        return cached[0] if cached else "active"
+    state = record["status"] if record else "active"
+    _USER_STATE[email] = (state, now, recorded)
+    return state
 
 
 def _rate_limited(bucket: str):
@@ -285,16 +357,73 @@ bug_uid = _rate_limited("bug")          # submitting a bug report
 
 
 def _is_admin(uid: str) -> bool:
-    """An administrator is a signed-in user whose VERIFIED email is in ADMIN_EMAILS. Everyone else is a user."""
+    """An administrator is a signed-in user whose VERIFIED email has the admin role (ADMIN_EMAILS gives it the first time)."""
     email = _VERIFIED_EMAILS.get(uid, "")
-    return bool(email) and email in cfg.ADMIN_EMAILS
+    return bool(email) and user_store.is_admin(email, cfg.ADMIN_EMAILS)
 
 
 async def admin_uid(uid: str = Depends(get_current_uid)) -> str:
     """Dependency: authenticate, then require the administrator role (403 for everyone else)."""
-    if not _is_admin(uid):
+    if not await asyncio.to_thread(_is_admin, uid):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Administrator access is required.")
     return uid
+
+
+_DIRECTORY_CACHE: List[Any] = [0.0, []]
+
+
+def _directory_accounts() -> List[Dict[str, Any]]:
+    """Accounts that have signed in before (the sign-in service's own list), for the users page. [] when it cannot be read."""
+    if _DIRECTORY_CACHE[1] and time.monotonic() - _DIRECTORY_CACHE[0] < 60:
+        return _DIRECTORY_CACHE[1]
+    found: List[Dict[str, Any]] = []
+    try:
+        from datetime import datetime, timezone
+        for account in firebase_auth.list_users().iterate_all():
+            email = (account.email or "").lower()
+            if not email or not account.email_verified:
+                continue
+            if cfg.ALLOWED_EMAIL_DOMAINS and email.rsplit("@", 1)[1] not in cfg.ALLOWED_EMAIL_DOMAINS:
+                continue
+            stamp = account.user_metadata.last_sign_in_timestamp
+            found.append({"email": email, "name": account.display_name or "",
+                          "last_seen": datetime.fromtimestamp(stamp / 1000, timezone.utc).isoformat() if stamp else ""})
+    except Exception as exc:
+        print(f"[users] sign-in accounts not listed ({type(exc).__name__}: {exc})")
+    _DIRECTORY_CACHE[0], _DIRECTORY_CACHE[1] = time.monotonic(), found
+    return found
+
+
+app.include_router(build_router(
+    current_uid=get_current_uid, admin_uid=admin_uid, email_of=lambda uid: _VERIFIED_EMAILS.get(uid, ""),
+    directory=lambda: _directory_accounts(), on_user_change=lambda email: _USER_STATE.pop(email, None),
+))
+
+
+# ── Telling people ────────────────────────────────────────────────────────────
+
+def _tell_admins(kind: str, title: str, body: str, link: str, ref: str = "") -> None:
+    try:
+        notification_store.create(monitor.admins(), kind, title, body, link=link, ref=ref)
+    except Exception as exc:
+        print(f"[server] administrators not told ({type(exc).__name__}: {exc})")
+
+
+def _tell(email: str, kind: str, title: str, body: str, link: str = "", ref: str = "") -> None:
+    try:
+        notification_store.create([email], kind, title, body, link=link, ref=ref)
+    except Exception as exc:
+        print(f"[server] user not told ({type(exc).__name__}: {exc})")
+
+
+def _request_recorded(request_id: Optional[int]) -> None:
+    """Tell the administrators about a NEW use case request (not a repeat of one that is already waiting)."""
+    if not request_id:
+        return
+    row = request_store.get_request(request_id)
+    if row and row["asked_count"] == 1:
+        who = row["user_name"] or row["user_email"] or "A user"
+        _tell_admins("request", "New use case request", f"{who} asked for: {row['request']}", "console:requests", ref=f"request:{request_id}")
 
 
 @app.on_event("shutdown")
@@ -321,6 +450,23 @@ def startup_ingestion_state():
             live_index.restore_on_startup(StateStore())
     except Exception as exc:                                  # never stop the service from starting
         print(f"[server] ingestion state not restored ({type(exc).__name__}: {exc})")
+
+
+@app.on_event("startup")
+def startup_health():
+    """Record crashes of background work. (Failed requests are recorded as they happen.)"""
+    if not monitor.enabled():
+        return
+    previous = threading.excepthook
+
+    def crashed(args) -> None:
+        name = (args.thread.name if args.thread else "task").split("-")[0]
+        if args.exc_value is not None:
+            monitor.record_exception("server", "crash", f"background work ({name})", args.exc_value,
+                                     trace="".join(traceback.format_exception(args.exc_type, args.exc_value, args.exc_traceback))[-3000:])
+        previous(args)
+
+    threading.excepthook = crashed
 
 
 @app.on_event("startup")
@@ -520,6 +666,8 @@ def submit_material(req: SubmitMaterialIn, uid: str = Depends(attach_uid)):
         "\n\n".join(f"[{i['name']}]\n{i['text']}" for i in items))
     if request_id is None:
         raise HTTPException(status_code=500, detail="Your material could not be sent right now. Please try again.")
+    _tell_admins("request", "Material sent for review", f"{who.get('name') or who.get('email') or 'A user'} sent material: {written['subject']}",
+                 "console:requests", ref=f"material:{request_id}")
     return {"id": request_id, "kept_days": request_store.RETENTION_DAYS}
 
 
@@ -625,6 +773,7 @@ def _record_material_request(uid: str, attachments: List[Dict[str, str]], questi
         who = _user_contact(uid)
         request_id = request_store.record_request(uid, who.get("email", ""), who.get("name", ""), quick["subject"], outcome,
                                                   material_brief=quick["brief"], material_names=file_names(attachments))
+        _request_recorded(request_id)
         _run_in_background(_upgrade_brief, request_id, attachments, question)
     except Exception as exc:
         print(f"[server] material request not recorded: {exc}")
@@ -643,7 +792,7 @@ def _learn_from_expectation(uid: str, session_id: str, turn_index: int, question
             return
         if result["verdict"] == "unsupported" and request_store.looks_like_use_case_request(expectation):
             who = _user_contact(uid)
-            request_store.record_request(uid, who.get("email", ""), who.get("name", ""), expectation, "feedback")
+            _request_recorded(request_store.record_request(uid, who.get("email", ""), who.get("name", ""), expectation, "feedback"))
     except Exception as exc:
         print(f"[server] feedback not checked: {exc}")
 
@@ -660,6 +809,8 @@ def submit_feedback(req: FeedbackRequest, background: BackgroundTasks, uid: str 
     if turn is None:
         raise HTTPException(status_code=404, detail="That answer was not found.")
     record_feedback(uid, req.session_id, turn[0], req.rating, req.reason, turn[1])
+    if req.rating == "down":
+        monitor.record_dislike(_user_contact(uid).get("email", ""), req.session_id, turn[1])
 
     # Keep a copy of the answer that was rated, so the administrator can see exactly what the user saw and say
     # whether it was right. (Best effort: the user's rating is already saved whatever happens here.)
@@ -802,6 +953,7 @@ def report_bug(req: BugReportIn, uid: str = Depends(bug_uid)):
         )
     except bug_store.BugReportError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    _tell_admins("bug", f"New bug report #{bug_id}", req.description.strip()[:300], "console:bugs", ref=f"bug:{bug_id}")
     return {"id": bug_id, "status": "open"}
 
 
@@ -828,11 +980,17 @@ def admin_bug_image(bug_id: int, image_id: int, admin: str = Depends(admin_uid))
 @app.get("/api/admin/summary")
 def admin_summary(admin: str = Depends(admin_uid)):
     """How many things are waiting for the administrator: the numbers behind the badges."""
-    return {
+    summary = {
         "open_bugs": bug_store.list_reports("open", 1)["counts"]["open"],
         "open_requests": request_store.open_count(),
         "open_reviews": review_store.pending_count(),
     }
+    if monitor.enabled():
+        try:
+            summary["open_health"] = sum(1 for i in health_store.list_issues() if i["status"] == "open" and i["severity"] in health_store.SERIOUS)
+        except Exception as exc:
+            print(f"[server] health count not read ({type(exc).__name__}: {exc})")
+    return summary
 
 
 @app.get("/api/admin/reviews")
@@ -931,6 +1089,11 @@ class RequestStatusIn(BaseModel):
 def admin_set_request_status(request_id: int, req: RequestStatusIn, admin: str = Depends(admin_uid)):
     if not request_store.set_status(request_id, req.status, req.note, _user_contact(admin).get("email", "")):
         raise HTTPException(status_code=404, detail="Request not found.")
+    if req.status == "handled":
+        row = request_store.get_request(request_id)
+        if row and row["user_email"]:
+            _tell(row["user_email"], "resolved", "Your request was added to the library", f"{row['request']}\n{req.note}".strip(),
+                  "profile:requests", ref=f"handled:{request_id}")
     return {"id": request_id, "status": req.status}
 
 
@@ -1210,6 +1373,12 @@ class BugStatusIn(BaseModel):
 def admin_set_bug_status(bug_id: int, req: BugStatusIn, admin: str = Depends(admin_uid)):
     if not bug_store.set_status(bug_id, req.status, req.note, _user_contact(admin).get("email", "")):
         raise HTTPException(status_code=404, detail="Bug report not found.")
+    if req.status == "resolved":
+        try:
+            _tell(bug_store.get_reporter(bug_id), "resolved", f"Your bug report #{bug_id} is fixed", req.note.strip() or "Thank you for reporting it.",
+                  ref=f"bug-fixed:{bug_id}")
+        except Exception as exc:
+            print(f"[server] reporter not told ({type(exc).__name__}: {exc})")
     return {"id": bug_id, "status": req.status}
 
 
@@ -1336,10 +1505,13 @@ def _assemble_turn_response(
 
     if conv_resp.error and not conv_resp.grounded_response:
         print(f"[server] generation error for session {session_id}: {conv_resp.error}")
+        monitor.record_question(_user_contact(uid).get("email", ""), session_id, req.query, "error",
+                                getattr(conv_resp, "total_latency_ms", 0.0), detail=str(conv_resp.error))
         raise HTTPException(status_code=500, detail="Generation failed. Please try again.")
 
     # ── Handle Clarification Needed ───────────────────────────────────────────
     if conv_resp.clarification_needed:
+        monitor.record_question(_user_contact(uid).get("email", ""), session_id, req.query, "unclear", getattr(conv_resp, "total_latency_ms", 0.0))
         msg = conv_resp.clarification_message or "Could you please clarify your request?"
         turn_data = {
             "session_id": session_id,
@@ -1751,6 +1923,15 @@ def _assemble_turn_response(
     except Exception as e:
         print(f"[server] event not recorded: {e}")
 
+    try:
+        _latency = getattr(conv_resp, "total_latency_ms", 0.0) or 0.0
+        monitor.record_question(_user_contact(uid).get("email", ""), session_id, req.query, monitor.classify_answer(
+            clarification=False, out_of_scope=bool(getattr(grounded, "out_of_scope", False)) or output_type == "out_of_domain",
+            proposal=grounded.intent == "CAPABILITY_IDEAS", intent=grounded.intent or "", evidence_count=len(evidence_items),
+            error=conv_resp.error or "", latency_ms=_latency), _latency, detail=str(conv_resp.error or ""))
+    except Exception as e:
+        print(f"[server] question not recorded for system health: {e}")
+
     # The user was told to contact the administrator (declined), given ideas, or asked what they want to achieve,
     # because the library has no use case for this: the administrator is told someone wants it.
     # (Not for a rework of an earlier answer: "make it shorter" is not a new request for anything.)
@@ -1774,7 +1955,7 @@ def _assemble_turn_response(
             _record_material_request(uid, _material, req.query, _asked_outcome)
         elif _topic:
             _who = _user_contact(uid)
-            request_store.record_request(uid, _who.get("email", ""), _who.get("name", ""), _topic, _asked_outcome)
+            _request_recorded(request_store.record_request(uid, _who.get("email", ""), _who.get("name", ""), _topic, _asked_outcome))
 
     _context_payload = None   # full chunk text is no longer returned (see evidence payload note)
 
@@ -1902,6 +2083,8 @@ def _sse_response(
                 emit("error", {"message": str(exc), "issues": exc.issues})
             except Exception as exc:  # noqa: BLE001 — reported to the client, never swallowed
                 print(f"[server] stream worker error: {type(exc).__name__}: {exc}")
+                monitor.record_exception("assistant", "assistant_error", "an answer", exc, user=_user_contact(uid).get("email", ""),
+                                         trace=traceback.format_exc(limit=12))
                 emit("error", {"message": "Generation failed. Please try again."})
             finally:
                 _release_stream_slot(uid)

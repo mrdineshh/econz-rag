@@ -81,11 +81,11 @@ export function Composer({
   // The robot perched on the bar: the real stage while an answer is prepared, otherwise it watches you type, or rests.
   const mood = moodForComposer({ generating, stage, typing: Boolean(value.trim()), reading: isReading(attachments) });
 
-  // The robot lives INSIDE the chat box, at its left, so it can never sit over the conversation. It is a button (a click opens its speech
-  // bubble above the box), not something to move.
+  // The robot stands beside the chat box, at its left, so it never sits over the box or the conversation. It is a button (a click opens its
+  // speech bubble above it), not something to move.
   const robot = (
     <span className="composer-robot">
-      <Robot mood={mood} label={stageLabel} size={40} greeting={WELCOME.robotSays} busy={generating} above />
+      <Robot mood={mood} label={stageLabel} size={64} greeting={WELCOME.robotSays} busy={generating} above />
     </span>
   );
 
@@ -93,6 +93,8 @@ export function Composer({
     <div className="composer-container">
       <div className="composer-stage">
       {above}
+      <div className="composer-row">
+      {robot}
       <div
         className={`composer-card${dragging ? ' composer-card--drop' : ''}`}
         role="group"
@@ -122,8 +124,6 @@ export function Composer({
             ))}
           </ul>
         )}
-
-        {robot}
 
         {onAttachFiles && (
           <>
@@ -188,6 +188,7 @@ export function Composer({
             <SendIcon />
           </button>
         )}
+      </div>
       </div>
       </div>
     </div>

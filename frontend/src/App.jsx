@@ -29,6 +29,12 @@ import {
   saveProfile,
   submitMaterial,
 } from './lib/api.js';
+import { clearNotifications, deleteNotifications, fetchNotifications, markNotificationsRead } from './lib/teamApi.js';
+import { askDesktopPermission, desktopPermission, idsOf, linkTarget, newArrivals, showDesktop } from './lib/notifications.js';
+import { NotificationBell } from './components/NotificationBell.jsx';
+import { NotificationsPage } from './components/NotificationsPage.jsx';
+import { AdminUsersPanel } from './components/AdminUsersPanel.jsx';
+import { AdminHealthPanel } from './components/AdminHealthPanel.jsx';
 import { StreamCancelledError } from './lib/sse.js';
 import { classifyFailure } from './lib/errors.js';
 import { OFFLINE_NOTICE, ADMIN_PAGES } from './lib/uiText.js';
@@ -78,6 +84,8 @@ const OFFLINE_RESPONSE = {
 
 const EMPTY_FILES = [];
 const PROFILE_PAGE = { icon: 'user', title: 'Profile', subtitle: 'Your account, preferences and requests.' };
+const NOTIFICATIONS_PAGE = { icon: 'bell', title: 'Notifications', subtitle: 'Everything you have been told.' };
+const NOTIFICATION_POLL_MS = 30000;
 // (SIDEBAR_INLINE_MIN, the width below which the sidebar floats over the page, is in lib/layout.js)
 
 // Collision-free ids (Date.now() repeats within a millisecond, e.g. a double click).
@@ -98,7 +106,12 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(() => typeof window === 'undefined' || window.innerWidth >= SIDEBAR_INLINE_MIN);
   const [viewportW, setViewportW] = useState(() => (typeof window === 'undefined' ? 1440 : window.innerWidth));
   const [profileOpen, setProfileOpen] = useState(false);          // the small account menu
-  const [view, setView] = useState('chat');                       // chat | profile | console
+  const [view, setView] = useState('chat');                       // chat | profile | console | notifications
+  const [notifications, setNotifications] = useState({ items: [], unread: 0 });
+  const [desktop, setDesktop] = useState(() => desktopPermission());
+  const knownNotificationsRef = useRef(null);                     // ids already seen by this page, so a pop-up shows once
+  const openNotificationRef = useRef(() => {});
+  const [openHealth, setOpenHealth] = useState(0);
   const [profileTab, setProfileTab] = useState('account');
   const [consoleTab, setConsoleTab] = useState('ingestion');
   const [theme, setTheme] = useState(() => loadTheme());
@@ -192,7 +205,14 @@ export default function App() {
     let alive = true;
     fetchMe()
       .then((me) => { if (alive) setIsAdmin(Boolean(me?.is_admin)); })
-      .catch(() => { if (alive) setIsAdmin(false); });      // not being able to tell means: a normal user
+      .catch(async (err) => {
+        if (!alive) return;
+        setIsAdmin(false);                                    // not being able to tell means: a normal user
+        if (err?.status === 403) {                            // refused: this account may not use the app (for example, deleted)
+          await FirebaseAuth.signOut();
+          setSignInError(err.message);
+        }
+      });
     return () => { alive = false; };
   }, [user]);
 
@@ -280,6 +300,35 @@ export default function App() {
     return () => { alive = false; window.removeEventListener('focus', check); };
   }, [user, showToast]);
 
+  // ── Notifications: on sign-in, every half minute and on focus. New ones also pop up on the desktop when allowed. ──
+  const refreshNotifications = useCallback(async () => {
+    try {
+      const next = await fetchNotifications(view === 'notifications');
+      const items = next.items || [];
+      showDesktop(newArrivals(items, knownNotificationsRef.current), { onClick: (n) => openNotificationRef.current(n) });
+      knownNotificationsRef.current = new Set([...(knownNotificationsRef.current || []), ...idsOf(items)]);
+      setNotifications({ items, unread: next.unread || 0 });
+    } catch {
+      /* a missed check is fine: the next one will catch up */
+    }
+  }, [view]);
+  useEffect(() => {
+    if (!user) { setNotifications({ items: [], unread: 0 }); knownNotificationsRef.current = null; return undefined; }
+    refreshNotifications();
+    const timer = setInterval(refreshNotifications, NOTIFICATION_POLL_MS);
+    window.addEventListener('focus', refreshNotifications);
+    return () => { clearInterval(timer); window.removeEventListener('focus', refreshNotifications); };
+  }, [user, refreshNotifications]);
+
+  const changeNotifications = useCallback(async (change) => {
+    try {
+      await change();
+      await refreshNotifications();
+    } catch (err) {
+      showToast(err.message);
+    }
+  }, [refreshNotifications, showToast]);
+
   // ── The administrator is told when someone is waiting ────────────────────────
   // On opening the app, and then every minute and whenever the window is focused again: how many bug reports and
   // use case requests are waiting. A toast says so on the first look and whenever a new request has arrived.
@@ -292,6 +341,7 @@ export default function App() {
         if (!alive) return;
         setOpenBugs(summary.open_bugs || 0);
         setOpenRequests(summary.open_requests || 0);
+        setOpenHealth(summary.open_health || 0);
         const news = waitingToast(summary.open_requests || 0, lastRequestsRef.current);
         lastRequestsRef.current = summary.open_requests || 0;
         if (news) showToast(news, 7000);
@@ -816,13 +866,36 @@ export default function App() {
   const openProfile = (tab) => { setProfileTab(tab); setView('profile'); setProfileOpen(false); };
   const openConsole = (tab) => { setConsoleTab(tab || (openRequests ? 'requests' : 'ingestion')); setView('console'); setProfileOpen(false); };
   const inConsole = isAdmin && view === 'console';
-  const page = view === 'profile' ? PROFILE_PAGE : inConsole ? ADMIN_PAGES[consoleTab] : null;
+  const page = view === 'profile' ? PROFILE_PAGE : view === 'notifications' ? NOTIFICATIONS_PAGE : inConsole ? ADMIN_PAGES[consoleTab] : null;
+  // A notification opens the screen it is about (and counts as read).
+  const openNotification = (note) => {
+    const target = linkTarget(note.link);
+    if (!note.read && note.id !== 'many') changeNotifications(() => markNotificationsRead(note.id));
+    if (!target) { setView('notifications'); return; }
+    if (target.view === 'profile') openProfile(target.tab);
+    else if (isAdmin) openConsole(target.tab);
+  };
+  openNotificationRef.current = openNotification;
+  const bell = (
+    <NotificationBell
+      items={notifications.items}
+      unread={notifications.unread}
+      permission={desktop}
+      onEnableDesktop={async () => setDesktop(await askDesktopPermission())}
+      onOpen={openNotification}
+      onRead={(id) => changeNotifications(() => markNotificationsRead(id))}
+      onReadAll={() => changeNotifications(() => markNotificationsRead())}
+      onClear={(id) => changeNotifications(() => clearNotifications(id))}
+      onClearAll={() => changeNotifications(() => clearNotifications())}
+      onOpenAll={() => { setView('notifications'); setProfileOpen(false); }}
+    />
+  );
   const adminPages = inConsole ? (
     <>
-      <ConsoleTabs tab={consoleTab} onTab={setConsoleTab} openRequests={openRequests} openBugs={openBugs} ingestion={ingestion} />
+      <ConsoleTabs tab={consoleTab} onTab={setConsoleTab} openRequests={openRequests} openBugs={openBugs} ingestion={ingestion} openHealth={openHealth} />
     </>
   ) : null;
-  // The three admin pages stay mounted for an administrator, so an upload keeps going while another page is open.
+  // The admin pages stay mounted for an administrator, so an upload keeps going while another page is open.
   const adminPanels = isAdmin ? (
     <>
       <AdminIngestionPanel open={inConsole && consoleTab === 'ingestion'} onClose={showChat} onChanged={refreshIngestion} showToast={showToast} />
@@ -833,13 +906,15 @@ export default function App() {
         onCountsChange={(counts) => { setOpenRequests(counts?.open || 0); lastRequestsRef.current = counts?.open || 0; }}
         showToast={showToast}
       />
+      <AdminUsersPanel open={inConsole && consoleTab === 'users'} showToast={showToast} />
+      <AdminHealthPanel open={inConsole && consoleTab === 'health'} showToast={showToast} onCountsChange={setOpenHealth} />
     </>
   ) : null;
   if (!user) {
     return <AuthGate onLogin={handleGoogleLogin} signingIn={signingIn} error={signInError} />;
   }
 
-  const waitingForYou = (isAdmin ? openBugs + openRequests + (ingestion.unseen || 0) : 0) + unseenRequests;
+  const waitingForYou = (isAdmin ? openBugs + openRequests + (ingestion.unseen || 0) + openHealth : 0) + unseenRequests;
 
   return (
     <div className="app-layout">
@@ -876,7 +951,7 @@ export default function App() {
             onOpenConsole={() => openConsole()}
             onLogout={() => { showChat(); handleLogout(); }}
             newAnswers={unseenRequests}
-            adminWaiting={isAdmin ? openBugs + openRequests + (ingestion.unseen || 0) : 0}
+            adminWaiting={isAdmin ? openBugs + openRequests + (ingestion.unseen || 0) + openHealth : 0}
           />
         ) : null}
       />
@@ -889,6 +964,7 @@ export default function App() {
           alert={waitingForYou > 0}
           page={page}
           onBack={showChat}
+          actions={bell}
         />
 
         {adminPages}
@@ -913,6 +989,17 @@ export default function App() {
           seenRequests={seenHandled}
           notices={notices}
           onSubmitRequest={handleSubmitRequest}
+        />
+
+        <NotificationsPage
+          open={view === 'notifications'}
+          items={notifications.items}
+          unread={notifications.unread}
+          onOpen={openNotification}
+          onRead={(id) => changeNotifications(() => markNotificationsRead(id))}
+          onReadAll={() => changeNotifications(() => markNotificationsRead())}
+          onDelete={(id) => changeNotifications(() => deleteNotifications(id))}
+          onDeleteAll={() => changeNotifications(() => deleteNotifications())}
         />
 
         {view === 'chat' && (<>

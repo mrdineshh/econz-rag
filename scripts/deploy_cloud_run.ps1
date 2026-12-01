@@ -18,6 +18,10 @@ param (
     # here or a rebuild would silently switch the live reranker off. "vertex" is what production runs (Google's Ranking API; it keeps
     # the normal order if the call fails).
     [string]$Reranker = "vertex",
+    # Who may sign in (verified email domains) and who is an administrator. Both are set on every deploy, because the deploy replaces all
+    # environment settings. An empty -AllowedDomains would let any Google account in.
+    [string]$AllowedDomains = "econz.net,demo.econz.net",
+    [string]$AdminEmails = "vaishnavi.n@econz.net,dinesh.h@econz.net,sujeeth.k@econz.net",
     # The admin's "Ingest all" runs in the background inside the service. Cloud Run normally throttles the CPU of an instance that is
     # not answering a request, which would make that run crawl, so CPU stays allocated. (Billing is then for the instance's whole
     # lifetime; with min-instances=1 the instance already exists all the time.) -ThrottleCpu goes back to the cheaper default.
@@ -211,10 +215,19 @@ if ((Test-SecretExists "GOOGLE_CLIENT_ID") -and -not (Test-SecretExists "DRIVE_T
 }
 $SecretFlags = $Mounted -join ","
 
+# The two access settings hold commas, which --set-env-vars uses to separate settings. So the settings are passed with "##" as the
+# separator instead (gcloud's "^##^" prefix says so).
+$EnvPairs = @($EnvVars -split ',(?=[A-Za-z_][A-Za-z0-9_]*=)')
+$EnvPairs += "ALLOWED_EMAIL_DOMAINS=$AllowedDomains"
+$EnvPairs += "ADMIN_EMAILS=$AdminEmails"
+$EnvArg = "^##^" + ($EnvPairs -join "##")
+Write-Host "  Sign-in limited to: $AllowedDomains" -ForegroundColor DarkGray
+Write-Host "  Administrators    : $AdminEmails" -ForegroundColor DarkGray
+
 # --set-env-vars REPLACES every setting on the service. Say so when that would remove one somebody set by hand (a model name, a switch...).
 if ($Before) {
     $onService = @($Before.spec.template.spec.containers[0].env | ForEach-Object { $_.name })
-    $willSet = @(($EnvVars -split ',(?=[A-Za-z_][A-Za-z0-9_]*=)') | ForEach-Object { ($_ -split '=', 2)[0] }) + @($Mounted | ForEach-Object { ($_ -split '=', 2)[0] })
+    $willSet = @($EnvPairs | ForEach-Object { ($_ -split '=', 2)[0] }) + @($Mounted | ForEach-Object { ($_ -split '=', 2)[0] })
     $dropped = @($onService | Where-Object { $willSet -notcontains $_ })
     if ($dropped.Count -gt 0) {
         Write-Host "  WARNING: this deploy will REMOVE these settings from the service: $($dropped -join ', ')" -ForegroundColor Red
@@ -237,7 +250,7 @@ gcloud run deploy $ServiceName `
     --allow-unauthenticated `
     --add-cloudsql-instances="$CloudSqlInstance" `
     --set-secrets="$SecretFlags" `
-    --set-env-vars="$EnvVars" `
+    --set-env-vars="$EnvArg" `
     --memory=4Gi `
     --cpu=2 `
     --min-instances=1 `

@@ -1,7 +1,7 @@
 /**
  * src/components/Robot.jsx
  * The mascot: "Concept B, the Insight Buddy", the smart analyst for business and data use cases. A round white head with a dark visor and
- * coral headphones joined by a headband, a little holographic bar chart floating beside its visor, and a tablet with a few lines of text held in front.
+ * blue headphones joined by a headband, a little holographic bar chart floating beside its visor, and a tablet with a few lines of text held in front.
  * It has four looks: idle (ready to help), thinking (processing the request), generating (its eyes become a sound wave) and success (a few
  * seconds after an answer arrives). The look follows the REAL pipeline stage, never a made-up one. Its eyes and head follow the pointer, a click
  * opens a chat-style speech bubble, and motion stops for people who ask for reduced motion. Inline SVG: no image file, no library.
@@ -13,10 +13,10 @@ import { bubbleFor, faceFor, headPose, lookOffset } from '../lib/robot.js';
 
 // The mascot's own palette, in one place (it is a drawn character, so its blues and cyans are not part of the page's token scale).
 const P = {
-  white: '#ffffff', shellShade: '#e4e0e0', edge: '#cfc6c4', mint: '#fcebe6',
-  visorTop: '#34343c', visorBottom: '#111115',
-  cyanLight: '#ffc2b2', cyanDeep: '#e9654b', tabletEdge: '#ef9380', screen: '#fff0ec', chartBar: '#f4a794',
-  glow: '#ff9d85', eyeHighlight: '#fff1ec', teal: '#e9654b',
+  white: '#ffffff', shellShade: '#c8e2f8', edge: '#6aa9de', mint: '#e1f1fd',
+  visorTop: '#1d3a5c', visorBottom: '#0a1b31',
+  cyanLight: '#bfe4fc', cyanDeep: '#2b8fd9', tabletEdge: '#6fbbee', screen: '#eef8ff', chartBar: '#8fcaf3',
+  glow: '#7cc8f8', eyeHighlight: '#eef9ff', teal: '#2b8fd9',
 };
 const CELEBRATE_MS = 4200;
 const CHART_BARS = [[71, 8], [77.5, 12], [84, 17], [90.5, 11]];       // x and height of the bars of the floating chart (they stand on y = 58)

@@ -66,6 +66,8 @@ export const ADMIN_PAGES = {
   ingestion: { icon: 'layers', title: 'Admin console', subtitle: 'Knowledge: add documents the assistant answers from.' },
   requests: { icon: 'inbox', title: 'Admin console', subtitle: 'Requests: what people need that the library does not have.' },
   bugs: { icon: 'bug', title: 'Admin console', subtitle: 'Bug reports sent by users.' },
+  users: { icon: 'users', title: 'Admin console', subtitle: 'Users: who can sign in, and who is an administrator.' },
+  health: { icon: 'pulse', title: 'Admin console', subtitle: 'System health: checks, problems and weak answers.' },
 };
 
 /** Used when the model returns an email without a sign-off. */

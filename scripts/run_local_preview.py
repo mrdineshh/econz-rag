@@ -261,6 +261,7 @@ def sandbox_env(admins: list) -> dict:
         "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1",
         "LINK_SIGNING_SECRET": secrets.token_hex(32),
         "RERANKER": "vertex",
+        "HEALTH_CHECKS": "true",               # system health records and checks the local copy
         "RESTORE_LIVE_INDEX": "true",          # keep what you publish in the sandbox across restarts
         "ADMIN_EMAILS": ",".join([default_admins] + admins),
     })

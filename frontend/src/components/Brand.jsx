@@ -1,11 +1,10 @@
 /**
  * src/components/Brand.jsx
  * Every appearance of the Repository AI logo. Three shapes of the same artwork:
- *   BrandMark    the R with its sparkle (collapsed sidebar, answers, welcome, loading, sign-in card)
+ *   BrandMark    the stacked layers with pixels lifting off the top one (collapsed sidebar, answers, welcome, loading, sign-in card)
  *   BrandLogo    mark, rule and wordmark (sidebar)
  *   BrandLockup  the full logo with its line (sign-in page)
- * The only sparkle in the app is the one drawn here, as part of the logo. Colours come from the --brand-* tokens in index.css,
- * so the black letter turns light on the dark theme. Give `label` where the logo is the only thing naming the app; without it the logo is
+ * Colours come from the --brand-* tokens in index.css (blue top layer, navy layers), so the navy parts turn light on the dark theme. Give `label` where the logo is the only thing naming the app; without it the logo is
  * decoration and screen readers skip it.
  */
 
@@ -26,8 +25,8 @@ function Svg({ viewBox, className, label, children }) {
 function Mark() {
   return (
     <>
-      <path className="brand-ink" d={P.markInk} />
-      <path className="brand-accent" d={P.markSpark} />
+      <path className="brand-ink" d={P.markLayers} />
+      <path className="brand-accent" d={P.markTop} />
     </>
   );
 }
@@ -42,23 +41,23 @@ function Wordmark() {
 }
 
 export function BrandMark({ className = '', label = '' }) {
-  return <Svg viewBox="382 323 302 270" className={`brand-svg brand-mark ${className}`.trim()} label={label}><Mark /></Svg>;
+  return <Svg viewBox="22 26 155 179" className={`brand-svg brand-mark ${className}`.trim()} label={label}><Mark /></Svg>;
 }
 
 export function BrandLogo({ className = '', label = BRAND.name }) {
   return (
-    <Svg viewBox="382 323 1237 270" className={`brand-svg brand-logo ${className}`.trim()} label={label}>
+    <Svg viewBox="22 26 636 179" className={`brand-svg brand-logo ${className}`.trim()} label={label}>
       <Mark />
       <path className="brand-rule" d={P.divider} />
-      {/* without the line under it, the wordmark moves down to sit level with the mark */}
-      <g transform="translate(0 22)"><Wordmark /></g>
+      {/* without the line under it, the wordmark moves to sit level with the middle of the mark */}
+      <g transform="translate(0 -4)"><Wordmark /></g>
     </Svg>
   );
 }
 
 export function BrandLockup({ className = '', label = `${BRAND.name}. ${BRAND.tagline}` }) {
   return (
-    <Svg viewBox="382 323 1237 270" className={`brand-svg brand-lockup ${className}`.trim()} label={label}>
+    <Svg viewBox="22 26 636 182" className={`brand-svg brand-lockup ${className}`.trim()} label={label}>
       <Mark />
       <path className="brand-rule" d={P.divider} />
       <Wordmark />

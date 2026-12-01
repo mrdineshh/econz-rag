@@ -264,6 +264,19 @@ def list_reports(status: str = "open", limit: int = 100) -> Dict[str, Any]:
         conn.close()
 
 
+def get_reporter(bug_id: int) -> str:
+    """The email of who reported a bug ('' when unknown)."""
+    conn = get_db_connection()
+    try:
+        _ensure_tables(conn)
+        cur = conn.cursor()
+        cur.execute(f"SELECT user_email FROM bug_reports WHERE id = {_ph(conn)}", (int(bug_id),))
+        rows = _rows(cur)
+        return str(rows[0]["user_email"]) if rows else ""
+    finally:
+        conn.close()
+
+
 def get_image(bug_id: int, image_id: int) -> Optional[Tuple[str, str, bytes]]:
     """(content_type, filename, bytes) of one screenshot, or None."""
     conn = get_db_connection()

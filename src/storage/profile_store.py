@@ -2,7 +2,7 @@
 src/storage/profile_store.py
 
 What a person adds to their own profile: their job role ("Account Executive"). It is a label only. Who is an administrator is decided
-by ADMIN_EMAILS on the server and never by anything stored here.
+by the users table (src/storage/user_store.py), never by anything the person writes here.
 
 One table, created on first use (PostgreSQL or SQLite), like the other stores.
 """

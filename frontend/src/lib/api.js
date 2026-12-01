@@ -36,8 +36,7 @@ async function authHeader() {
 /** The signed-in user and role from the server: { uid, email, is_admin }. The server decides the role. */
 export async function fetchMe() {
   const res = await fetch(`${API_BASE}/api/me`, { headers: { ...(await authHeader()) } });
-  if (!res.ok) throw new Error(`Could not load your account (${res.status}).`);
-  return res.json();
+  return jsonOrThrow(res, `Could not load your account (${res.status}).`);
 }
 
 async function jsonOrThrow(res, fallback) {
