@@ -32,7 +32,7 @@ from src.context.context_builder import BuiltContext, KNOWLEDGE_CATEGORIES
 # ── Configuration (all env-overridable) ──────────────────────────────────────
 
 _MAX_CHARS: int = int(os.environ.get("CONTEXT_MAX_CHARS", "8000"))
-_MIN_SCORE: float = float(os.environ.get("CONTEXT_MIN_SCORE", "0.30"))
+# (the score cut-offs CONTEXT_MIN_SCORE and CONTEXT_SYNTHESIS_MIN_SCORE now live in src/config.py with the other relevance settings)
 _JACCARD_THRESHOLD: float = float(os.environ.get("CONTEXT_JACCARD_THRESHOLD", "0.75"))
 _MAX_PER_CATEGORY: int = int(os.environ.get("CONTEXT_MAX_PER_CATEGORY", "4"))
 
@@ -72,6 +72,7 @@ class OptimizedContextItem:
     qdrant_score:      float
     retrieval_rank:    int
     section_heading_original: str = ""
+    relevance_selected: bool = False     # chosen by relevance selection: not dropped again for a low vector score
 
 
 @dataclass
@@ -108,7 +109,7 @@ class ContextOptimizer:
         built: BuiltContext,
         query: str = "",
         max_chars: int = _MAX_CHARS,
-        min_score: float = _MIN_SCORE,
+        min_score: Optional[float] = None,
         max_per_category: int = _MAX_PER_CATEGORY,
         retrieval_mode: str = "",
     ) -> OptimizedContext:
@@ -139,11 +140,13 @@ class ContextOptimizer:
         # For SYNTHESIS mode, cross-domain evidence may have lower embedding
         # similarity scores. Use a lower threshold to avoid discarding
         # relevant capabilities from adjacent domains.
-        _SYNTHESIS_MIN_SCORE = float(
-            os.environ.get("CONTEXT_SYNTHESIS_MIN_SCORE", "0.20")
-        )
-        effective_min_score = _SYNTHESIS_MIN_SCORE if retrieval_mode == "SYNTHESIS" else min_score
-        all_items = [i for i in all_items if i.qdrant_score >= effective_min_score]
+        from src.config import cfg as _cfg
+        if min_score is None:
+            min_score = _cfg.CONTEXT_MIN_SCORE
+        effective_min_score = _cfg.CONTEXT_SYNTHESIS_MIN_SCORE if retrieval_mode == "SYNTHESIS" else min_score
+        # A chunk that relevance selection chose (by a model's judgement of its relevance to the question) is not dropped again for a
+        # low VECTOR score: a chunk worded differently from the question can be the best answer to it.
+        all_items = [i for i in all_items if i.qdrant_score >= effective_min_score or getattr(i, "relevance_selected", False)]
 
         # Step 3: Per-category processing (overlap removal + cap)
         # For SYNTHESIS mode, allow more items per category (6 vs 4) to give
@@ -215,6 +218,7 @@ class ContextOptimizer:
                     qdrant_score=ev.qdrant_score,
                     retrieval_rank=ev.retrieval_rank,
                     section_heading_original=ev.section_heading_original or "",
+                    relevance_selected=bool((getattr(ev, "score_detail", None) or {}).get("selected")),
                 )
                 if ev.chunk_id not in seen:
                     seen[ev.chunk_id] = item

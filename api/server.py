@@ -1507,7 +1507,8 @@ def _assemble_turn_response(
         print(f"[server] generation error for session {session_id}: {conv_resp.error}")
         monitor.record_question(_user_contact(uid).get("email", ""), session_id, req.query, "error",
                                 getattr(conv_resp, "total_latency_ms", 0.0), detail=str(conv_resp.error))
-        raise HTTPException(status_code=500, detail="Generation failed. Please try again.")
+        from src.utils import resilience
+        raise HTTPException(status_code=500, detail=resilience.user_message(str(conv_resp.error)))
 
     # ── Handle Clarification Needed ───────────────────────────────────────────
     if conv_resp.clarification_needed:
@@ -2069,6 +2070,8 @@ def _sse_response(
             loop.call_soon_threadsafe(events.put_nowait, (event, data))
 
         def runner() -> None:
+            from src.utils import resilience
+            resilience.set_request_id(stream_id[:12])
             try:
                 result = work(emit, cancel)
                 if cancel.is_set():
@@ -2085,7 +2088,7 @@ def _sse_response(
                 print(f"[server] stream worker error: {type(exc).__name__}: {exc}")
                 monitor.record_exception("assistant", "assistant_error", "an answer", exc, user=_user_contact(uid).get("email", ""),
                                          trace=traceback.format_exc(limit=12))
-                emit("error", {"message": "Generation failed. Please try again."})
+                emit("error", {"message": resilience.user_message(exc), "request_id": stream_id[:12]})
             finally:
                 _release_stream_slot(uid)
                 loop.call_soon_threadsafe(events.put_nowait, None)   # end of stream

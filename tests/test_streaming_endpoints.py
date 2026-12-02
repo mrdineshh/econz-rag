@@ -173,7 +173,8 @@ def test_error_mid_stream_is_reported_and_not_persisted(server_module, monkeypat
     names = [n for n, _ in events]
     assert "error" in names and "result" not in names
     # the client gets a generic message; the internal detail ("model connection reset") stays in the log
-    assert dict(events)["error"]["message"] == "Generation failed. Please try again."
+    assert dict(events)["error"]["message"] == "Something went wrong while answering. Please try again."
+    assert dict(events)["error"]["request_id"]
     assert "model connection reset" not in json.dumps(events)
     assert get_conversation_history("s_err", UID) == []
 

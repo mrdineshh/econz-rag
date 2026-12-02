@@ -91,9 +91,17 @@ def is_refinement_request(query: str, prior_text: str = "") -> bool:
         return False
     if not (_REFINE_RE.search(q) or _has_refine_verb(q)) or _DELIVERABLE_WORDS.search(q):
         return False
+    return not introduces_new_subject(q, prior_text)
+
+
+def introduces_new_subject(query: str, prior_text: str) -> bool:
+    """
+    True when the message brings in a subject the previous answer does not mention ("what does the healthcare one pager cover" after an
+    answer about sales deals). A message that does is a new question, whatever a reader called it: reworking the last answer cannot
+    answer it. Used to check a model's "this is a follow-up" reading before it is trusted.
+    """
     prior = _content_words(prior_text)
-    new_subject = [w for w in _content_words(q) if w not in _NO_SUBJECT and w not in prior and not _verb_like(w)]
-    return not new_subject
+    return any(w not in _NO_SUBJECT and w not in prior and not _verb_like(w) for w in _content_words(query))
 
 
 # "Which of those is quickest to start with?", "compare them", "rank these for a small plant": a question

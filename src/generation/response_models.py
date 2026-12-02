@@ -88,6 +88,10 @@ class GeminiResponseDraft(BaseModel):
         description="Optional: ONE short, specific question or offer that moves the conversation forward "
                     "(no facts, no figures). Empty when it would not genuinely help.",
     )
+    not_covered: List[str] = Field(
+        default_factory=list,
+        description="Short phrases naming what the user asked for that the evidence does not cover. Empty when everything is covered.",
+    )
 
 
 # ── Python-side validation & assembly models ──────────────────────────────────
@@ -140,6 +144,11 @@ class GroundedResponse(BaseModel):
     # ── Response body ─────────────────────────────────────────────────────────
     sections: List[GroundedSection] = Field(default_factory=list)
     follow_up: str = ""   # optional one-line next step, already screened (no figures / links)
+    not_covered: List[str] = Field(
+        default_factory=list,
+        description="What the user asked for that the library does not cover, as the writer stated it (shown to the user, never guessed).",
+    )
+    answer_type: str = Field("", description="The format the answer was written in (see answer_formats.json); empty for the standard layout.")
     flagged_claims: List[CitedClaim] = Field(
         default_factory=list,
         description="Only UNSUPPORTED-level claims. Empty when response is fully grounded.",

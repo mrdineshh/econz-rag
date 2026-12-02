@@ -410,7 +410,9 @@ def _call_gemini(
     for attempt in range(max_retries + 1):
         t0 = time.perf_counter()
         try:
-            response = client.models.generate_content(
+            from src.utils.resilience import call_with_retry
+            # Timeouts, rate limits and server errors are retried with a wait; a bad answer format is not (the loop here handles that).
+            response = call_with_retry(lambda: client.models.generate_content(
                 model=model_name,
                 contents=user_prompt,
                 config=types.GenerateContentConfig(
@@ -421,9 +423,10 @@ def _call_gemini(
                     # sampling temperature, so the same question gave different answers).
                     temperature=cfg.RAG_TEMPERATURE,
                     seed=cfg.RAG_SEED,
+                    http_options=types.HttpOptions(timeout=cfg.GENERATION_TIMEOUT_MS),
                     **thinking_kwargs(),
                 ),
-            )
+            ), stage="generate")
             latency_ms = (time.perf_counter() - t0) * 1000.0
             raw = response.text
             parsed = json.loads(raw)
@@ -441,6 +444,9 @@ def _call_gemini(
                 f"[grounded_generation_pipeline] Gemini call attempt {attempt + 1} "
                 f"failed: {type(exc).__name__}: {exc}"
             )
+            # A failure that was already retried (or cannot be helped by trying again) is not tried a second time here.
+            if getattr(exc, "failure_kind", "") in ("timeout", "rate_limit", "unavailable", "auth", "bad_request"):
+                break
 
     raise RuntimeError(
         f"Gemini call failed after {max_retries + 1} attempt(s): {last_error}"
@@ -696,6 +702,12 @@ def without_creation(intent_result, query: str, answer_mode: str = ""):
     )
 
 
+def _intent_for_plan(plan: Any) -> "IntentType":
+    """The intent family a plan's format belongs to (the rest of the pipeline is organised by intent)."""
+    return {"list": IntentType.USE_CASE_DISCOVERY, "comparison": IntentType.COMPARISON,
+            "recommendation": IntentType.RECOMMENDATION}.get(plan.key, IntentType.FACTUAL_LOOKUP)
+
+
 def generate_grounded_response(
     query: str,
     evidence_package: "EvidencePackage",
@@ -706,6 +718,11 @@ def generate_grounded_response(
     conversation_context: str = "",
     answer_mode: str = "",
     guidance: str = "",
+    evidence_judged: bool = False,
+    concise: bool = False,
+    answer_plan: Any = None,
+    original_question: str = "",
+    coverage: Optional[List[str]] = None,
 ) -> GroundedResponse:
     """
     Phase 6 entry point: convert a Phase 5 EvidencePackage into a GroundedResponse.
@@ -774,12 +791,28 @@ def generate_grounded_response(
             intent=IntentType.CROSS_DOMAIN_SYNTHESIS, confidence=1.0, source="rules",
             reasoning="Ideas from existing capabilities.",
         )
+    elif answer_plan is not None:
+        # The understanding step already read what kind of answer is wanted (answer_plan.py): a second model call to classify the same
+        # message is not made. The plan's kind picks the intent family the rest of the pipeline expects.
+        from src.generation.intent_classifier import IntentClassification
+        intent_result = IntentClassification(
+            intent=_intent_for_plan(answer_plan), confidence=1.0, source="answer_plan",
+            reasoning=f"the answer plan is '{answer_plan.key}' ({answer_plan.source})",
+        )
     else:
         intent_result = classify_intent(
             query=query,
             evidence_package=evidence_package,
             semantic_fallback_threshold=semantic_fallback_threshold,
             knowledge_type=knowledge_type,
+        )
+    # The scope gate already read these documents and found that they cover the need: the quicker classifier, which
+    # sees only the first words of each passage, does not get to refuse it.
+    if evidence_judged and intent_result.intent == IntentType.OUT_OF_SCOPE:
+        from src.generation.intent_classifier import IntentClassification
+        intent_result = IntentClassification(
+            intent=IntentType.FACTUAL_LOOKUP, confidence=intent_result.confidence, source="rules",
+            reasoning="The scope gate found the library covers this.",
         )
     intent_result = without_creation(intent_result, query, answer_mode)
     print(
@@ -804,6 +837,10 @@ def generate_grounded_response(
         conversation_context=conversation_context,
         answer_mode=answer_mode,
         guidance=guidance,
+        concise=concise,
+        answer_plan=answer_plan,
+        original_question=original_question,
+        coverage=coverage,
     )
 
     if not included_chunk_ids:
@@ -981,7 +1018,8 @@ def generate_grounded_response(
 
     from src.generation.claim_labels import label_unlabelled_claims
     _is_list = intent_result.intent == IntentType.USE_CASE_DISCOVERY
-    if not _is_list:        # a list is name + one plain line: no Challenge / Solution / Outcome labels
+    _shaped = answer_plan is not None and not answer_plan.keep_template and answer_mode not in ("refine", "ideas")
+    if not _is_list and not _shaped:        # a list is name + one plain line; a shaped answer has its own layout: no Challenge / Solution / Outcome labels
         label_unlabelled_claims(validated_sections)     # one consistent Challenge / Solution / Outcome layout
     else:
         for _section in validated_sections:
@@ -991,19 +1029,33 @@ def generate_grounded_response(
     # The Solution says what the customer's people get, not which tools do what. Runs on every answer: a question about one use case
     # is classed as a list but is written in the full Challenge / Solution / Outcome layout. (Only tool names count in a one-line list.)
     from src.generation.plain_language import plain_language_pass
-    plain_language_pass(validated_sections, query)
+    plain_language_pass(validated_sections, query, technical=(answer_plan.technical if answer_plan is not None else None))
+
+    # Short answers: drop repeated and surplus lines (a complete list and a rework keep their own length). The cited
+    # chunks and the counts then describe what is actually shown.
+    if concise and not _is_list and answer_mode != "refine":
+        from src.generation.tighten import tighten_sections
+        _removed = tighten_sections(validated_sections, other_limit=(answer_plan.max_claims if _shaped and answer_plan.max_claims else None))
+        if _removed:
+            print(f"[grounded_generation_pipeline] {_removed} repeated or surplus line(s) removed")
+            chunk_ids_used, evidence_summary = _assemble_metadata(validated_sections, included_chunk_ids)
 
     # Lists, ideas and "suggest use cases" always end with a question that finds out what the user needs.
     _follow_up = clean_follow_up(getattr(draft, "follow_up", ""))
+    if answer_plan is not None and not answer_plan.follow_up:
+        _follow_up = ""
     if not _follow_up and validated_sections and (
         _is_list or answer_mode == "ideas" or intent_result.intent == IntentType.CROSS_DOMAIN_SYNTHESIS
     ):
         _follow_up = specific_follow_up([s.label for s in validated_sections])
 
+    _not_covered = [" ".join(str(x).split())[:200] for x in (getattr(draft, "not_covered", None) or []) if str(x).strip()][:6]
     return GroundedResponse(
         query=query,
         intent=intent_result.intent.value,
         sections=validated_sections,
+        not_covered=_not_covered if answer_plan is not None else [],
+        answer_type=answer_plan.key if answer_plan is not None else "",
         flagged_claims=validation_result.flagged_claims,
         is_grounded=validation_result.is_valid,
         out_of_scope=False,

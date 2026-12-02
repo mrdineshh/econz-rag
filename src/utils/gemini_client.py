@@ -190,6 +190,26 @@ class _TimedClient:
 
 _client_lock = threading.Lock()
 _cached_client = None
+_cached_vertex_client = None
+
+
+def get_vertex_client() -> genai.Client:
+    """
+    The same kind of client against Vertex AI: signed in as the service account (or your gcloud application-default
+    login), no API key. Used by the steps that run on Vertex models; embeddings stay on get_gemini_client().
+    """
+    global _cached_vertex_client
+    if _cached_vertex_client is not None:
+        return _cached_vertex_client
+
+    from src.config import cfg
+    with _client_lock:
+        if _cached_vertex_client is None:
+            project = os.environ.get("GOOGLE_CLOUD_PROJECT", "").strip()
+            if not project:
+                raise EnvironmentError("GOOGLE_CLOUD_PROJECT environment variable is not set.")
+            _cached_vertex_client = _TimedClient(genai.Client(vertexai=True, project=project, location=cfg.VERTEX_LOCATION))
+    return _cached_vertex_client
 
 
 def get_gemini_client() -> genai.Client:

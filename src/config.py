@@ -68,6 +68,332 @@ class _Config:
         """Kill switch for the failure-only fallback above."""
         return _bool("MODEL_FALLBACK", True)
 
+    # Smart retrieval (off by default): one model call reads what the person needs before the library is searched.
+    @property
+    def SMART_RETRIEVAL(self) -> bool:
+        return _bool("SMART_RETRIEVAL", False)
+
+    # ── Query understanding and retrieval planning: every tunable of those steps, so none is fixed in code ─────────────────────────────
+    # Spelling help for library names (src/conversation/query_vocab.py)
+    @property
+    def SPELLING_AUTO_MIN_LENGTH(self) -> int:
+        """A misspelt name is corrected without asking only if it has at least this many letters (a shorter word is too easily another word)."""
+        return max(3, _int("SPELLING_AUTO_MIN_LENGTH", 7))
+
+    @property
+    def SPELLING_AUTO_MAX_EDITS(self) -> int:
+        """...and is at most this many single-letter edits (swap, missing, extra, wrong) from the library name."""
+        return max(0, _int("SPELLING_AUTO_MAX_EDITS", 1))
+
+    @property
+    def SPELLING_HINT_MIN_LENGTH(self) -> int:
+        """A less certain match (not applied) is only mentioned to the model when the word has at least this many letters."""
+        return max(3, _int("SPELLING_HINT_MIN_LENGTH", 5))
+
+    @property
+    def SPELLING_HINT_MAX_EDITS(self) -> int:
+        return max(0, _int("SPELLING_HINT_MAX_EDITS", 2))
+
+    @property
+    def SPELLING_MAX_PHRASE_WORDS(self) -> int:
+        """Library names longer than this many words are not used for spelling matches."""
+        return max(1, _int("SPELLING_MAX_PHRASE_WORDS", 4))
+
+    @property
+    def SPELLING_TRUSTED_SIMILARITY(self) -> float:
+        """The model's "corrected question" is accepted as a spelling fix only if it is at least this similar (0-100) to what was typed."""
+        return _float("SPELLING_TRUSTED_SIMILARITY", 90.0)
+
+    # The understanding step (src/conversation/query_understanding_agent.py, need_reader.py)
+    @property
+    def UNDERSTANDING_RECENT_TURNS(self) -> int:
+        """The latest turns that are always read when understanding a message."""
+        return max(0, _int("UNDERSTANDING_RECENT_TURNS", 3))
+
+    @property
+    def UNDERSTANDING_EARLIER_TURNS(self) -> int:
+        """Up to this many older turns are read too, when the message is clearly about them."""
+        return max(0, _int("UNDERSTANDING_EARLIER_TURNS", 2))
+
+    @property
+    def UNDERSTANDING_EARLIER_MIN_SIMILARITY(self) -> float:
+        """An older turn counts as "what the message is about" at this similarity (0-100) or more."""
+        return _float("UNDERSTANDING_EARLIER_MIN_SIMILARITY", 45.0)
+
+    @property
+    def UNDERSTANDING_SIMPLE_MAX_WORDS(self) -> int:
+        """Only a message of at most this many words may be decided by the keyword rules; a longer one is read by the model."""
+        return max(1, _int("UNDERSTANDING_SIMPLE_MAX_WORDS", 14))
+
+    @property
+    def UNDERSTANDING_CONFIRM_BELOW(self) -> float:
+        """Below this confidence a reading that carries a doubt is asked about instead of guessed."""
+        return _float("UNDERSTANDING_CONFIRM_BELOW", 0.7)
+
+    @property
+    def UNDERSTANDING_TIMEOUT_S(self) -> float:
+        """How long the understanding call may take before the keyword rules are used instead."""
+        return max(1.0, _float("UNDERSTANDING_TIMEOUT_S", 12.0))
+
+    @property
+    def UNDERSTANDING_TEXT_CHARS(self) -> int:
+        """Longest free-text field (a corrected question, a subject, a clarifying question) accepted from the model."""
+        return max(40, _int("UNDERSTANDING_TEXT_CHARS", 600))
+
+    @property
+    def UNDERSTANDING_LABEL_CHARS(self) -> int:
+        """Longest label (an intent, an answer type, an entity type) accepted from the model."""
+        return max(8, _int("UNDERSTANDING_LABEL_CHARS", 40))
+
+    @property
+    def UNDERSTANDING_MAX_ENTITIES(self) -> int:
+        return max(1, _int("UNDERSTANDING_MAX_ENTITIES", 12))
+
+    @property
+    def NEED_MAX_CAPABILITIES(self) -> int:
+        return max(1, _int("NEED_MAX_CAPABILITIES", 6))
+
+    @property
+    def NEED_MAX_QUERIES(self) -> int:
+        return max(1, _int("NEED_MAX_QUERIES", 6))
+
+    @property
+    def NEED_TIMEOUT_MS(self) -> int:
+        return max(1000, _int("NEED_TIMEOUT_MS", 12000))
+
+    @property
+    def NEED_TEXT_CHARS(self) -> int:
+        """Longest need or search phrase kept from the model's reading."""
+        return max(40, _int("NEED_TEXT_CHARS", 400))
+
+    @property
+    def NEED_INPUT_CHARS(self) -> int:
+        """How much of the message is sent to the model that reads the need."""
+        return max(200, _int("NEED_INPUT_CHARS", 4000))
+
+    @property
+    def NEED_HISTORY_CHARS(self) -> int:
+        return max(100, _int("NEED_HISTORY_CHARS", 600))
+
+    # Planning the searches (src/retrieval/query_plan.py)
+    @property
+    def SEARCH_MAX_QUERIES(self) -> int:
+        """Most searches run for one question (the person's own question counts as one)."""
+        return max(1, _int("SEARCH_MAX_QUERIES", 4))
+
+    @property
+    def SEARCH_CONFIDENT_ENOUGH(self) -> float:
+        """At or above this confidence a clear question is searched as asked, with no extra phrasings."""
+        return _float("SEARCH_CONFIDENT_ENOUGH", 0.9)
+
+    @property
+    def SEARCH_MAX_ALTERNATIVE_WORDS(self) -> int:
+        return max(3, _int("SEARCH_MAX_ALTERNATIVE_WORDS", 12))
+
+    @property
+    def SEARCH_PRIMARY_MAX_WORDS(self) -> int:
+        """A question longer than this is searched by its understood form instead of its own words."""
+        return max(5, _int("SEARCH_PRIMARY_MAX_WORDS", 60))
+
+    @property
+    def SEARCH_WEIGHT_PRIMARY(self) -> float:
+        """Weights in the rank fusion of the searches: the person's own question, the understood need, a part of the question, a rewording."""
+        return _float("SEARCH_WEIGHT_PRIMARY", 1.0)
+
+    @property
+    def SEARCH_WEIGHT_NEED(self) -> float:
+        return _float("SEARCH_WEIGHT_NEED", 0.8)
+
+    @property
+    def SEARCH_WEIGHT_CAPABILITY(self) -> float:
+        return _float("SEARCH_WEIGHT_CAPABILITY", 0.5)
+
+    @property
+    def SEARCH_WEIGHT_ALTERNATIVE(self) -> float:
+        return _float("SEARCH_WEIGHT_ALTERNATIVE", 0.6)
+
+    @property
+    def NEAR_DUPLICATE_SHARE(self) -> float:
+        """Two chunks are one when at least this share of their words is the same (and they are about as long)."""
+        return _float("NEAR_DUPLICATE_SHARE", 0.92)
+
+    @property
+    def NEAR_DUPLICATE_LENGTH_RATIO(self) -> float:
+        return _float("NEAR_DUPLICATE_LENGTH_RATIO", 0.8)
+
+    @property
+    def LEX_DEPTH(self) -> int:
+        """How many keyword-search hits are fused with the vector hits."""
+        return max(1, _int("LEX_DEPTH", 30))
+
+    @property
+    def LEX_WEIGHT(self) -> float:
+        """Weight of the keyword ranking against the vector ranking in the fusion."""
+        return _float("LEX_WEIGHT", 0.3)
+
+    # Keeping an answer short (src/generation/tighten.py, and the instruction given to the writer)
+    @property
+    def ANSWER_MAX_SECTIONS(self) -> int:
+        return max(1, _int("ANSWER_MAX_SECTIONS", 3))
+
+    @property
+    def ANSWER_MAX_CHALLENGE(self) -> int:
+        return max(1, _int("ANSWER_MAX_CHALLENGE", 1))
+
+    @property
+    def ANSWER_MAX_SOLUTION(self) -> int:
+        return max(1, _int("ANSWER_MAX_SOLUTION", 3))
+
+    @property
+    def ANSWER_MAX_OUTCOME(self) -> int:
+        return max(1, _int("ANSWER_MAX_OUTCOME", 2))
+
+    @property
+    def ANSWER_MAX_OTHER(self) -> int:
+        """Most sentences kept under a label other than the three above (or none)."""
+        return max(1, _int("ANSWER_MAX_OTHER", 3))
+
+    @property
+    def ANSWER_REPEAT_SHARE(self) -> float:
+        """A line is a repeat when this share of the shorter line's words is already in a line that was kept."""
+        return _float("ANSWER_REPEAT_SHARE", 0.7)
+
+    @property
+    def ANSWER_MIN_WORDS_TO_COMPARE(self) -> int:
+        return max(1, _int("ANSWER_MIN_WORDS_TO_COMPARE", 4))
+
+    @property
+    def RELEVANCE_ENTITY_TYPES(self) -> list:
+        """Which of the entities the model finds in a question count as names the evidence must not lose (comma-separated)."""
+        return [t.strip() for t in _str("RELEVANCE_ENTITY_TYPES", "industry,product,company,technology").split(",") if t.strip()]
+
+    # ── Relevance selection (src/retrieval/relevance.py): which retrieved chunks reach the answer ─────────────────────────────────────
+    # Every value below can be set in the environment and is meant to be calibrated, not guessed: scripts/calibrate_relevance.py measures
+    # the scores of relevant and irrelevant chunks on the gold set and recommends them for the scorer in use.
+    @property
+    def RELEVANCE_SELECTION(self) -> bool:
+        """Choose evidence by relevance to the question (instead of simply the top N). Used by smart retrieval."""
+        return _bool("RELEVANCE_SELECTION", True)
+
+    @property
+    def RELEVANCE_SCORER(self) -> str:
+        """auto (the scorer that matches RERANKER: vertex / cross, else keyword overlap) | vertex | cross | lexical."""
+        return _str("RELEVANCE_SCORER", "auto").lower()
+
+    @property
+    def RELEVANCE_CANDIDATES(self) -> int:
+        """How many of the best-ranked candidates are scored for relevance (not how many chunks reach the answer)."""
+        return max(2, min(200, _int("RELEVANCE_CANDIDATES", 20)))
+
+    # The defaults below were measured with scripts/calibrate_relevance.py on eval/retrieval_gold.json (39 questions, 780 chunks scored by
+    # Google's semantic ranker, 2 December 2026): relevant chunks have median 0.95 and 10th percentile 0.50. A minimum of 0.20 alone keeps
+    # 95% of them; adding a relative floor of 0.5-0.7 keeps 90-92% of them with 3.8-5.5 chunks per question instead of 20 candidates.
+    # They belong to THAT scorer: measure again after changing RELEVANCE_SCORER, RERANK_VERTEX_MODEL or the library.
+    @property
+    def RELEVANCE_MIN_SCORE(self) -> float:
+        """A chunk whose combined relevance (0-1) is below this is not selected, unless a protection below applies."""
+        return _float("RELEVANCE_MIN_SCORE", 0.20)
+
+    @property
+    def RELEVANCE_RELATIVE_FLOOR(self) -> float:
+        """...nor a chunk below this share of the best chunk's relevance (so one strong match is not diluted by weak ones)."""
+        return _float("RELEVANCE_RELATIVE_FLOOR", 0.60)
+
+    @property
+    def RELEVANCE_MIN_KEEP(self) -> int:
+        """At least this many chunks are always returned, so the next step can judge them (the package is then marked insufficient)."""
+        return max(0, _int("RELEVANCE_MIN_KEEP", 2))
+
+    @property
+    def RELEVANCE_MAX_KEEP(self) -> int:
+        """At most this many chunks are returned; 0 = the caller's top_n."""
+        return max(0, _int("RELEVANCE_MAX_KEEP", 0))
+
+    @property
+    def RELEVANCE_WEIGHT_QUESTION(self) -> float:
+        """Weight of relevance to the person's own words in the combined score."""
+        return _float("RELEVANCE_WEIGHT_QUESTION", 0.6)
+
+    @property
+    def RELEVANCE_WEIGHT_INTENT(self) -> float:
+        """Weight of relevance to the understood need in the combined score."""
+        return _float("RELEVANCE_WEIGHT_INTENT", 0.4)
+
+    @property
+    def RELEVANCE_ENTITY_BONUS(self) -> float:
+        """Added to a chunk that names an entity (a product, an industry) the question names. Such a chunk is also never dropped."""
+        return _float("RELEVANCE_ENTITY_BONUS", 0.15)
+
+    @property
+    def RELEVANCE_CONTEXT_BONUS(self) -> float:
+        """Added to a chunk from a document that another selected chunk comes from (its surrounding context)."""
+        return _float("RELEVANCE_CONTEXT_BONUS", 0.05)
+
+    @property
+    def RELEVANCE_SUPPORT_RANK(self) -> int:
+        """A chunk among the best this-many by the first-stage (vector + keyword) ranking is kept if it reaches RELEVANCE_SUPPORT_MIN_SCORE:
+        supporting evidence that is worded differently from the question is not discarded for that alone."""
+        return max(0, _int("RELEVANCE_SUPPORT_RANK", 3))
+
+    @property
+    def RELEVANCE_SUPPORT_MIN_SCORE(self) -> float:
+        return _float("RELEVANCE_SUPPORT_MIN_SCORE", 0.12)
+
+    @property
+    def RELEVANCE_PART_MIN_SCORE(self) -> float:
+        """The best chunk for one part of a multi-part question is kept if it reaches this; a part with none is reported as not covered.
+        (0.50 is the 10th percentile of relevant chunks for a whole question; the short phrase for one part has not been measured on its own.)"""
+        return _float("RELEVANCE_PART_MIN_SCORE", 0.50)
+
+    @property
+    def RELEVANCE_MAX_PARTS(self) -> int:
+        return max(1, _int("RELEVANCE_MAX_PARTS", 4))
+
+    @property
+    def CONTEXT_MIN_SCORE(self) -> float:
+        """The later vector-similarity cut-off of the context step (was an environment constant inside it)."""
+        return _float("CONTEXT_MIN_SCORE", 0.30)
+
+    @property
+    def CONTEXT_SYNTHESIS_MIN_SCORE(self) -> float:
+        return _float("CONTEXT_SYNTHESIS_MIN_SCORE", 0.20)
+
+    @property
+    def SEARCH_MIN_SIMILARITY(self) -> float:
+        """An extra search phrasing is run only if its embedding is at least this close (cosine) to the person's question or the need read
+        from it. Measured with gemini-embedding-001 on real pairs: faithful rewordings 0.62 and above, drifts to another subject 0.56 and
+        below. Another embedding model needs this measured again."""
+        return _float("SEARCH_MIN_SIMILARITY", 0.60)
+
+    @property
+    def NEED_MODEL(self) -> str:
+        """The model that reads the need (src/conversation/need_reader.py), on Vertex AI: a small, cheap one."""
+        return _str("GEMINI_NEED_MODEL", "gemini-3.1-flash-lite")
+
+    @property
+    def VERTEX_LOCATION(self) -> str:
+        """Where Vertex AI generation runs. The Gemini 3.x models answer from "global", not from us-central1."""
+        return _str("VERTEX_LOCATION", "global")
+
+    @property
+    def MODEL_RETRIES(self) -> int:
+        """Extra tries for a model call that failed with a timeout, rate limit or server error (not for bad requests or bad output)."""
+        return _int("MODEL_RETRIES", 2)
+
+    @property
+    def RETRY_BASE_SECONDS(self) -> float:
+        """First wait before a retry; it doubles each time (with jitter), up to RETRY_MAX_SECONDS."""
+        return _float("RETRY_BASE_SECONDS", 1.0)
+
+    @property
+    def RETRY_MAX_SECONDS(self) -> float:
+        return _float("RETRY_MAX_SECONDS", 8.0)
+
+    @property
+    def GENERATION_TIMEOUT_MS(self) -> int:
+        """Longest one answer-generation attempt may take before it is cancelled and retried."""
+        return _int("GENERATION_TIMEOUT_MS", 90000)
+
     def deck_label(self, key: str) -> str:
         """Name of a slide this system adds to the template deck (env DECK_<KEY> overrides)."""
         defaults = {
@@ -427,6 +753,12 @@ class _Config:
     @property
     def QUERY_UNDERSTANDING_HISTORY_WINDOW(self) -> int:
         return _int("QUERY_UNDERSTANDING_HISTORY_WINDOW", 3)
+
+    @property
+    def QUERY_UNDERSTANDING_HISTORY_POOL(self) -> int:
+        """How many past turns the understanding step may choose from: it always reads the last few, and also any older turn the new
+        message is about (see query_understanding_agent._select_history). The window above is what it would read without that."""
+        return max(self.QUERY_UNDERSTANDING_HISTORY_WINDOW, _int("QUERY_UNDERSTANDING_HISTORY_POOL", 12))
 
     @property
     def QUERY_REWRITER_HISTORY_WINDOW(self) -> int:

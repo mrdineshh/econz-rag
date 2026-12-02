@@ -275,6 +275,25 @@ def _try_refine_turn(
         # A greeting or a refusal came after that answer, and this message points at nothing ("give me some use cases"). The reader's
         # guess that it reworks the answer from before the greeting is not enough: it is a new question.
         _reader_says_follow_up = False
+    if _reader_says_follow_up and pointed is None and not _POINTS_BACK_RE.search(user_query):
+        # The reader's reading is checked, not trusted blindly: a follow-up points at the last answer ("the second one", "that", "shorter"),
+        # or only uses words the answer already has. One that names a subject the answer never mentioned is a new question that must
+        # be searched ("what does the healthcare one pager cover" after an answer about sales deals).
+        from src.conversation.followup import introduces_new_subject as _new_subject
+        _is_new = False
+        if reading is not None and reading.act == "analysis":
+            # (a choosing / comparing question is full of new evaluative words: only a library name the answer lacks makes it a new question)
+            try:
+                from src.conversation import query_vocab as _qv
+                from src.retrieval.query_plan import entities_in_library as _names
+                _is_new = any(n.lower() not in _prior_blob.lower() for n in _names([user_query], [], _qv.get_vocabulary()))
+            except Exception:
+                _is_new = False
+        else:
+            _is_new = _new_subject(user_query, _prior_blob)
+        if _is_new:
+            print("[conversation_turn] the reader called this a follow-up, but it names a subject the last answer does not: searched as a new question")
+            _reader_says_follow_up = False
     if pointed is None and not (_reader_says_follow_up or is_refinement_request(user_query, _prior_blob)
                                 or is_analysis_followup(user_query, _prior_blob)):
         return None
@@ -464,6 +483,9 @@ def process_conversation_turn(
     seconds, then writes it back, so two concurrent requests would otherwise lose one turn.
     """
     # Timing only observes: which stage the turn spent its time in, and every model call it made.
+    from src.utils import resilience
+    if not resilience.request_id():          # the server sets it per request; a direct call gets its own
+        resilience.new_request_id()
     stage_timing.start_trace()
     stage_timing.mark_stage("setup")
     response: Optional[ConversationResponse] = None
@@ -505,7 +527,8 @@ def _log_turn_trace(trace: Dict[str, Any]) -> None:
         return
     try:
         import json as _json
-        print("[turn_trace] " + _json.dumps(trace, separators=(",", ":")))
+        from src.utils import resilience
+        print(f"[turn_trace] id={resilience.request_id() or '-'} " + _json.dumps(trace, separators=(",", ":")))
     except Exception:
         pass
 
@@ -732,7 +755,7 @@ def _process_conversation_turn_unlocked(
             "assistant_asked": (t.resolved_query.clarification_prompt or "")
             if t.resolved_query.is_clarification_needed else "",
         }
-        for t in state.turns[-cfg.QUERY_UNDERSTANDING_HISTORY_WINDOW:]
+        for t in state.turns[-cfg.QUERY_UNDERSTANDING_HISTORY_POOL:]
     ]
     # A question about a file that has just been attached is about that file. The topic of the earlier chat must not be folded into it
     # ("which industry does this document align with" was answered about the remote patient monitoring deck made a turn before).
@@ -793,6 +816,29 @@ def _process_conversation_turn_unlocked(
             _understanding, category=QueryCategory.RAG_QUERY, standalone_query=user_query, deliverable_type="",
             deliverable_types=[], chat_response="", confidence=0.5,
         )
+
+    # ── Smart retrieval: read what the person needs (see need_reader.py) ──────
+    # Not for attached or pasted material, a change to the last deliverable or the next page of a list: those are
+    # about something already in hand, not a new search.
+    _need = None
+    if (
+        cfg.SMART_RETRIEVAL
+        and _understanding.category in (QueryCategory.RAG_QUERY, QueryCategory.DELIVERABLE, QueryCategory.DELIVERABLE_FOLLOWUP)
+        and not (_att_items or _pasted or _deliverable_revision or getattr(_understanding, "continues_list", False))
+        and not getattr(state, "pending_email", None)         # the reply to "who is the email for?" is an answer, not a new request
+        and getattr(_understanding, "source", "") != "capability_question_library"
+    ):
+        from src.conversation import need_reader
+        # the understanding call already said what is needed when it could; only otherwise is the need read separately
+        _need = getattr(_understanding, "need", None) or need_reader.read_need(_understood_query, _history)
+        if _need is not None:
+            print(f"[need_reader] {need_reader.trace_line(_need)}")
+            if not _need.write_request and _understanding.category != QueryCategory.RAG_QUERY:
+                from dataclasses import replace as _replace_need
+                _understanding = _replace_need(
+                    _understanding, category=QueryCategory.RAG_QUERY, standalone_query=_need.need,
+                    deliverable_type="", deliverable_types=[], chat_response="",
+                )
 
     # ── CHAT early-exit: skip ALL retrieval & generation ──────────────────────
     # Use ADK's pre-generated chat_response directly — avoids a second Gemini call.
@@ -1084,6 +1130,43 @@ def _process_conversation_turn_unlocked(
             error="",
         )
 
+    # The search is for the need that was read, and nothing is written unless it was asked for. (Before the email step,
+    # so that "an app that can send mails" is never asked who the email is for.)
+    if _need is not None:
+        need_reader.apply_to_plan(resolved_query.retrieval_plan, _need)
+        # The searches: the person's own question first and weightiest; other searches only when the question is ambiguous or asks for
+        # several things, each one kept on the question's subject (src/retrieval/query_plan.py).
+        from src.conversation import query_vocab as _query_vocab
+        from src.retrieval import query_plan as _query_plan
+        _search = _query_plan.build_query_plan(
+            original=getattr(_understanding, "corrected_query", "") or user_query,
+            standalone=getattr(_understanding, "standalone_query", "") or _need.need,
+            need=_need, entities=getattr(_understanding, "entities", None), confidence=getattr(_understanding, "confidence", 1.0),
+            vocab=_query_vocab.get_vocabulary(),
+        )
+        print(f"[query_plan] {json.dumps(_search.trace(), ensure_ascii=False)}")
+        _plan_now = resolved_query.retrieval_plan
+        if _plan_now is not None:
+            _plan_now.search_queries = _search.texts()
+            _plan_now.query_weights = _search.weights()       # (read by the retrieval: weighted rank fusion across the searches)
+            _plan_now.query_roles = [q.role for q in _search.queries]
+            _plan_now.min_similarity = cfg.SEARCH_MIN_SIMILARITY      # a search too far from the question, by meaning, is not run
+            _plan_now.entity_terms = _search.entities         # library names the question mentions: weighed by the keyword search
+            _plan_now.near_dedupe = True                      # the same text found twice is shown once, naming where else it was
+            # What every candidate chunk is judged against (src/retrieval/relevance.py): the person's own question and the understood
+            # need, never just a rewritten search phrase; the separate parts of a multi-part question; and the named entities.
+            _plan_now.relevance = {
+                "question": _search.primary,
+                "intent": _need.need,
+                "parts": list(_need.capabilities) if len(_need.capabilities) >= 2 else [],
+                "entities": [e.get("text", "") for e in (getattr(_understanding, "entities", None) or [])
+                             if e.get("type") in cfg.RELEVANCE_ENTITY_TYPES],
+            }
+        # Two roles, kept apart: the person's own question leads the SEARCH and its ranking (above). What is handed to the coverage
+        # check and to the writer of the answer is the understood need: a bare word such as "pharmacovigilance" made the writer explain
+        # the term in general instead of drawing on the library, and the answer was then refused as not backed by it.
+        resolved_query = resolved_query.model_copy(update={"standalone_query": _need.need})
+
     # ── Step 4b: an email needs a recipient: ask for what is missing instead of inventing it ──────
     _email_dt = getattr(getattr(getattr(resolved_query, "retrieval_plan", None), "deliverable_intent", None), "all_types", None) or []
     if any(getattr(t, "value", t) == "EMAIL" for t in _email_dt):
@@ -1147,6 +1230,13 @@ def _process_conversation_turn_unlocked(
             f"industry='{_understanding.active_industries[0]}'"
         )
 
+    # Smart retrieval: no rule or guess may narrow the search. Only a filter the caller passed, or an industry the
+    # person themselves limited the question to, applies.
+    if _need is not None:
+        retrieval_filters = dict(filters) if filters else {}
+        if _need.industry_only:
+            retrieval_filters.setdefault("industry", _need.industry_only)
+
     # Derive intent-aware top_k / top_n from the plan mode (caller params are overridden
     # by plan mode when the plan provides higher-precision guidance)
     plan_mode = retrieval_mode if retrieval_mode else "SEMANTIC"
@@ -1158,7 +1248,8 @@ def _process_conversation_turn_unlocked(
     use_multi_query = (
         plan is not None
         and bool(getattr(plan, "search_queries", None))
-        and len(plan.search_queries) > 1
+        # (smart retrieval: even a single search goes this way, so that it is the person's own question that is searched and weighed)
+        and (len(plan.search_queries) > 1 or bool(getattr(plan, "query_weights", None)))
         and retrieval_mode not in ("FILTERED_LIST",)
     )
 
@@ -1186,6 +1277,44 @@ def _process_conversation_turn_unlocked(
             embedder_fn=embedder_fn,
             reranker=reranker,
         )
+
+    # An industry named in the question is a reading of it, and a reading can be wrong ("a client from the banking sector asks how we
+    # handle contract renewals" is about contracts, and the fitting solution is built for another sector). When the industry-limited
+    # search leaves part of the question uncovered, the whole library is searched too and whichever covers more is kept.
+    if _need is not None and _need.industry_only and not (filters and "industry" in filters):
+        _narrow = evidence_pkg.selection or {}
+        if True:   # always compared: a wrong industry limit leaves no gap to notice, only weaker evidence
+            _wide_filters = {k: v for k, v in retrieval_filters.items() if k != "industry"}
+            # The whole-library pass searches by what the solution must DO (the capabilities, phrased without a sector), because the
+            # phrasings used above name the industry and would pull the same documents again.
+            import copy as _copy
+            _wide_plan = _copy.copy(plan)
+            _wide_texts = list(dict.fromkeys(_need.capabilities or [])) or list(plan.search_queries)
+            _wide_texts = [getattr(_search, "primary", "") or user_query] + [t for t in ([_need.core_question] + _wide_texts) if t]
+            _wide_plan.search_queries = _wide_texts
+            _wide_plan.query_weights = [1.0] + [0.7] * (len(_wide_texts) - 1)
+            _wide_plan.query_roles = ["original"] + ["capability"] * (len(_wide_texts) - 1)
+            _wide_plan.target_industries = []
+            _wide_plan.structured_filters = None       # (the retrieval would otherwise apply the plan's own industry filter again)
+            _wide_plan.entity_terms = []               # (the sector named as background must not boost its own documents either)
+            if isinstance(getattr(plan, "relevance", None), dict):
+                _wide_plan.relevance = {**plan.relevance, "entities": []}
+            _wide_args = dict(filters=_wide_filters or None, top_k=eff_top_k, top_n=eff_top_n, plan=_wide_plan, retrieval_mode=retrieval_mode,
+                              completeness_required=completeness_required, embedder_fn=embedder_fn, reranker=reranker)
+            try:
+                _wide = retrieve_evidence_multi_query(queries=_wide_plan.search_queries, **_wide_args)
+                _ws = _wide.selection or {}
+                _narrow_gaps = len(_narrow.get("uncovered_parts") or []) + (3 if _narrow.get("insufficient") else 0)
+                _wide_gaps = len(_ws.get("uncovered_parts") or []) + (3 if _ws.get("insufficient") else 0)
+                print(f"[conversation_turn] industry-limited search left gaps={_narrow_gaps} best={_narrow.get('best_relevance')}; "
+                      f"whole-library search gaps={_wide_gaps} best={_ws.get('best_relevance')}")
+                if _wide_gaps < _narrow_gaps or (_wide_gaps == _narrow_gaps and (_ws.get("best_relevance") or 0) > (_narrow.get("best_relevance") or 0) + 0.05):
+                    evidence_pkg, retrieval_filters = _wide, _wide_filters
+                    # The sector was background, not a limit: the coverage check and the writer judge the question without it.
+                    if _need.core_question:
+                        resolved_query = resolved_query.model_copy(update={"standalone_query": _need.core_question})
+            except Exception as _exc:  # noqa: BLE001 — the industry-limited result is still usable
+                print(f"[conversation_turn] whole-library search failed ({type(_exc).__name__}); keeping the industry-limited result")
 
     # Asked for use cases but the plan was a broad / semantic one: the use-case documents themselves are
     # the answer, yet long use-case chunks embed less sharply than short overview chunks and can be
@@ -1317,6 +1446,8 @@ def _process_conversation_turn_unlocked(
     # are exempt (their evidence was already vetted).
     _scope_refusal = None
     _ideas_mode = False        # True: the answer is IDEAS built from capabilities, not a use case from the library
+    _judged_covered = False    # smart retrieval: the scope gate found documents that cover the need
+    _gate_always_ran = False   # whether the gate would have run without smart retrieval (only then is the evidence trimmed)
     _ideas_related: list = []  # the library cases those ideas were related to (title, industry, the job each would do)
     _gen_query = resolved_query.standalone_query     # what the answer is written to (ideas add the capability mapping)
     _plan_deliverable = getattr(getattr(plan, "deliverable_intent", None), "has_deliverable", False)
@@ -1402,10 +1533,14 @@ def _process_conversation_turn_unlocked(
             # a deck, email or document on a NEW topic is checked like an answer is. One that builds on the
             # previous answer's evidence was already vetted.
             (_plan_deliverable and not _evidence_vetted)
-            or (not _plan_deliverable and needs_scope_check(plan, retrieval_mode, knowledge_type, user_query))
+            # (smart retrieval: every search is judged, by this one check; a complete list is left whole)
+            or (not _plan_deliverable and ((_need is not None and not completeness_required)
+                                           or needs_scope_check(plan, retrieval_mode, knowledge_type, user_query)))
         )
     ):
         _stage("checking", "Checking the library covers this topic")
+        _gate_always_ran = bool(_plan_deliverable and not _evidence_vetted) or (
+            not _plan_deliverable and needs_scope_check(plan, retrieval_mode, knowledge_type, user_query))
         _scope = check_scope(resolved_query.standalone_query, evidence_pkg.items)
         print(f"[conversation_turn] scope gate: {_scope.verdict} | {_scope.reasoning}")
         if _plan_deliverable and (_scope.out_of_scope or _scope.verdict == "ADJACENT"):
@@ -1452,7 +1587,13 @@ def _process_conversation_turn_unlocked(
             else:
                 _scope_refusal = scope_out_of_scope_response(resolved_query.standalone_query, _scope)
         elif _scope.verdict == "COVERED":
-            evidence_pkg = keep_relevant(evidence_pkg, _scope)
+            # Evidence is trimmed to the documents the gate named only where it always was. A question the gate used to skip
+            # (a list of use cases) keeps its full evidence: trimmed to two or three chunks, the writer pads the list and the
+            # answer is then refused as composed.
+            _a_list_of_use_cases = detect_use_case_enumeration(user_query) or detect_use_case_enumeration(resolved_query.standalone_query)
+            if _need is None or _gate_always_ran or not _a_list_of_use_cases:
+                evidence_pkg = keep_relevant(evidence_pkg, _scope)
+            _judged_covered = _need is not None
         elif _scope.verdict == "ADJACENT":
             # no document covers the topic directly, but some hold a capability that fits: ideas, not a use case
             evidence_pkg, _ideas_mode = keep_relevant(evidence_pkg, _scope), True
@@ -1481,7 +1622,7 @@ def _process_conversation_turn_unlocked(
         _opt_ctx_recovery_done = True
         import os as _os2
         # Temporarily lower the score floor and raise the per-category cap.
-        _relaxed_min = float(_os2.environ.get("CONTEXT_SYNTHESIS_MIN_SCORE", "0.20")) * 0.75
+        _relaxed_min = cfg.CONTEXT_SYNTHESIS_MIN_SCORE * 0.75
         _relaxed_cap = 8  # higher than the synthesis default of 6
         opt_ctx = ContextOptimizer.optimize(
             built_ctx,
@@ -1694,6 +1835,19 @@ def _process_conversation_turn_unlocked(
         if _guidance:
             _gen_extra["guidance"] = _guidance
             print(f"[conversation_turn] reviewed guidance applied ({len(_guidance)} chars)")
+        if _need is not None:
+            _gen_extra["concise"] = True
+            # What shape the answer takes comes from what the question MEANS (answer type, intent and parts, read by the understanding
+            # step), not from words in it; the writer also gets the person's own words and how well the library covers the question.
+            from src.generation import answer_plan as _answer_plan
+            _plan = _answer_plan.plan_answer(understanding=_understanding, need=_need)
+            if _plan is not None:
+                _gen_extra["answer_plan"] = _plan
+                _gen_extra["original_question"] = getattr(_understanding, "corrected_query", "") or user_query
+                _gen_extra["coverage"] = _answer_plan.coverage_notes(getattr(evidence_pkg, "selection", None))
+                print(f"[answer_plan] {json.dumps(_plan.as_dict(), ensure_ascii=False)}")
+        if _judged_covered:
+            _gen_extra["evidence_judged"] = True
         def _regenerate():
             return generate_grounded_response(
                 query=_gen_query,
@@ -1912,7 +2066,14 @@ def _process_conversation_turn_unlocked(
         and not deliverables and not _att_items
     ):
         from src.generation.topic_coverage import coverage_note, not_addressed
-        _coverage_note = coverage_note(not_addressed(user_query, render_sections_markdown(grounded_resp)))
+        if _gen_extra.get("answer_plan") is not None:
+            # What was not covered is already known: relevance selection found no evidence for those parts, and the writer named what
+            # it could not cover. No model call is made to find out again.
+            _selection = getattr(evidence_pkg, "selection", None) or {}
+            _missing = list(dict.fromkeys(list(_selection.get("uncovered_parts") or []) + list(grounded_resp.not_covered or [])))[:3]
+            _coverage_note = coverage_note(_missing)
+        else:
+            _coverage_note = coverage_note(not_addressed(user_query, render_sections_markdown(grounded_resp)))
         if _coverage_note:
             print(f"[conversation_turn] answer leaves out part of the request: {_coverage_note}")
 

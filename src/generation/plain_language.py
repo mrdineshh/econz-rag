@@ -127,10 +127,14 @@ def _acceptable(original: str, rewritten: str) -> bool:
     return set(_NUMBER_RE.findall(body)) <= set(_NUMBER_RE.findall(original))      # no figure that was not there
 
 
-def plain_language_pass(sections: List[Any], query: str = "") -> int:
-    """Rewrite flagged lines in place. Returns how many lines were rewritten (0 when nothing was flagged or anything went wrong)."""
+def plain_language_pass(sections: List[Any], query: str = "", technical: "bool | None" = None) -> int:
+    """
+    Rewrite flagged lines in place. Returns how many lines were rewritten (0 when nothing was flagged or anything went wrong).
+    `technical` is the understood answer plan's verdict on whether the person wants the mechanism (True: nothing is rewritten). When it is
+    None (no plan) the old wording check on the query decides.
+    """
     from src.config import cfg
-    if not cfg.PLAIN_LANGUAGE_GUARD or is_technical_ask(query):
+    if not cfg.PLAIN_LANGUAGE_GUARD or (technical if technical is not None else is_technical_ask(query)):
         return 0
     tools_only = _is_one_line_list(sections)
     found = [(s, c) for s in sections for c in s.claims if needs_plain_language(c.text, tools_only)]

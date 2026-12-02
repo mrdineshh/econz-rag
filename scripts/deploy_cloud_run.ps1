@@ -32,7 +32,10 @@ param (
     # One command from build to live: deploy WITHOUT traffic, check that the revision is ready and answers, and only then move 100% of the
     # traffic to it and remove the old tags (a tagged revision is kept warm and billed even with no traffic). If any check fails the new
     # revision stays at 0% and nothing live changes. Use it only when you have decided to go live.
-    [switch]$Promote
+    [switch]$Promote,
+    # Smart retrieval (src/conversation/need_reader.py): one model call reads what the person needs before the library is searched.
+    # Off unless named here, because the deploy replaces all settings. It runs on Vertex AI as the service account (no key).
+    [switch]$SmartRetrieval
 )
 
 # The project's own Python when there is one (the gate check needs the project's packages), else whatever is on the path.
@@ -220,6 +223,7 @@ $SecretFlags = $Mounted -join ","
 $EnvPairs = @($EnvVars -split ',(?=[A-Za-z_][A-Za-z0-9_]*=)')
 $EnvPairs += "ALLOWED_EMAIL_DOMAINS=$AllowedDomains"
 $EnvPairs += "ADMIN_EMAILS=$AdminEmails"
+if ($SmartRetrieval) { $EnvPairs += "SMART_RETRIEVAL=true" }
 $EnvArg = "^##^" + ($EnvPairs -join "##")
 Write-Host "  Sign-in limited to: $AllowedDomains" -ForegroundColor DarkGray
 Write-Host "  Administrators    : $AdminEmails" -ForegroundColor DarkGray

@@ -39,6 +39,7 @@ pymupdf
 python-pptx>=1.0,<2
 python-docx>=1.1,<2
 trafilatura
+rapidfuzz>=3.9,<4                             # spelling help for library names and older-turn matching (conversation/query_vocab.py)
 PyYAML                                        # source_inventory (was only a transitive dependency)
 
 # (torch / sentence-transformers are NOT runtime dependencies: live retrieval uses the pass-through

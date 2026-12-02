@@ -8,6 +8,7 @@ Query → Query Embedding → Qdrant Search + Filters → Deduplication → Post
 """
 
 from dataclasses import asdict, dataclass, field
+import json
 import os
 import time
 from typing import Any, Callable, Dict, List, Optional
@@ -67,13 +68,14 @@ def _fuse_with_keywords(
         industry = (eff_filters or {}).get("industry")
         synonyms = INDUSTRY_SYNONYMS.get(industry, [str(industry)]) if industry else None
         doc_type = (eff_filters or {}).get("doc_type")
-        lex_depth = int(os.environ.get("LEX_DEPTH", "30"))
+        from src.config import cfg as _lex_cfg
+        lex_depth = _lex_cfg.LEX_DEPTH
         lex = lexical_search(conn, query, top_k=lex_depth, industry_synonyms=synonyms, doc_type=doc_type)
         if not lex:
             return {}
         dense_ranked = [c["chunk_id"] for c in sorted(candidates, key=lambda c: -float(c.get("qdrant_score", 0.0)))]
         lex_ranked = [cid for cid, _ in lex]
-        fused = reciprocal_rank_fusion([dense_ranked, lex_ranked], weights=[1.0, float(os.environ.get("LEX_WEIGHT", "0.3"))])
+        fused = reciprocal_rank_fusion([dense_ranked, lex_ranked], weights=[1.0, _lex_cfg.LEX_WEIGHT])
         known = {c["chunk_id"] for c in candidates}
         floor = min((float(c.get("qdrant_score", 0.0)) for c in candidates), default=0.0)
         unpublished = _not_yet_published(conn, [c for c in lex_ranked if c not in known], qdrant_client, collection_name)
@@ -85,6 +87,56 @@ def _fuse_with_keywords(
     except Exception as exc:
         print(f"[retrieval] keyword fusion skipped ({type(exc).__name__}: {exc})")
         return {}
+
+
+def _fuse_weighted(
+    conn: Any,
+    paired: List[Any],
+    dense_rankings: List[List[str]],
+    candidates: Dict[str, Dict[str, Any]],
+    eff_filters: Optional[Dict[str, Any]],
+    top_k: int,
+    entity_terms: List[str],
+    use_hybrid: bool,
+    qdrant_client: Optional[Any] = None,
+    collection_name: Optional[str] = None,
+) -> Dict[str, float]:
+    """
+    Weighted Reciprocal Rank Fusion over every query: each one's vector ranking, and (when keyword search is on) its keyword ranking
+    at the keyword weight. A chunk several searches agree on rises; a chunk only a minor search found stays below what the person's own
+    question found. Chunks found only by keyword join `candidates` (in place) at the weakest vector score, as in the single-query path.
+    Never raises: on a problem the vector rankings alone are fused.
+    """
+    from src.retrieval.lexical import reciprocal_rank_fusion
+    rankings = list(dense_rankings)
+    weights = [w for _, w in paired]
+    try:
+        if use_hybrid:
+            from src.retrieval.lexical import lexical_search
+            from src.retrieval.qdrant_retriever import INDUSTRY_SYNONYMS
+            industry = (eff_filters or {}).get("industry")
+            synonyms = INDUSTRY_SYNONYMS.get(industry, [str(industry)]) if industry else None
+            doc_type = (eff_filters or {}).get("doc_type")
+            from src.config import cfg as _lex_cfg
+            depth, lex_weight = _lex_cfg.LEX_DEPTH, _lex_cfg.LEX_WEIGHT
+            boost = " ".join(entity_terms)
+            lexical_ranked: List[List[str]] = []
+            for (q, w) in paired:
+                hits = lexical_search(conn, f"{q} {boost}".strip(), top_k=depth, industry_synonyms=synonyms, doc_type=doc_type)
+                lexical_ranked.append([cid for cid, _ in hits])
+                weights.append(w * lex_weight)
+            rankings += lexical_ranked
+            known = set(candidates)
+            floor = min((float(c.get("qdrant_score", 0.0)) for c in candidates.values()), default=0.0)
+            extra = [cid for ranked in lexical_ranked for cid in ranked if cid not in known]
+            unpublished = _not_yet_published(conn, list(dict.fromkeys(extra)), qdrant_client, collection_name)
+            for cid in dict.fromkeys(extra):
+                if cid not in unpublished:
+                    candidates[cid] = {"chunk_id": cid, "qdrant_score": floor, "point_id": None}
+    except Exception as exc:
+        print(f"[retrieval] keyword fusion skipped ({type(exc).__name__}: {exc})")
+        rankings, weights = list(dense_rankings), [w for _, w in paired]
+    return reciprocal_rank_fusion(rankings, weights=weights)
 
 
 @dataclass
@@ -117,9 +169,60 @@ class EvidenceItem:
     tags: List[str] = field(default_factory=list)
     source_start_line: Optional[int] = None
     source_end_line: Optional[int] = None
+    # Chunks that held the same text and were folded into this one ("<document_id>/<chunk_id>"): nothing about where the text came from is lost.
+    also_found_in: List[str] = field(default_factory=list)
+    # Why the chunk was kept: every score that was measured (vector, fusion, relevance to the question and to the intent), whether it
+    # names an entity of the question, and the reason it was selected. Empty when relevance selection did not run.
+    score_detail: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
+
+
+def _cosine(a: List[float], b: List[float]) -> float:
+    na, nb = sum(x * x for x in a) ** 0.5, sum(x * x for x in b) ** 0.5
+    return sum(x * y for x, y in zip(a, b)) / (na * nb) if na and nb else 0.0
+
+
+# (when two chunks are one text: settings NEAR_DUPLICATE_SHARE and NEAR_DUPLICATE_LENGTH_RATIO)
+
+
+def _text_words(text: str) -> frozenset:
+    import re as _re
+    return frozenset(_re.findall(r"[a-z0-9]+", (text or "").lower()))
+
+
+def dedupe_near_duplicates(items: List[Dict[str, Any]], share: Optional[float] = None) -> List[Dict[str, Any]]:
+    """
+    Items best first, without repeats of the same text. A chunk is a repeat when it has the same content hash, or when at least `share`
+    of its words match a better chunk that is about as long (the same paragraph in two documents, or overlapping cuts of one).
+    The better chunk stays and lists the others under `also_found_in`, with their document ids, so no source is lost. Order is kept.
+    """
+    from src.config import cfg
+    share = cfg.NEAR_DUPLICATE_SHARE if share is None else share
+    length_ratio = cfg.NEAR_DUPLICATE_LENGTH_RATIO
+    kept: List[Dict[str, Any]] = []
+    words: List[frozenset] = []
+    by_hash: Dict[str, int] = {}
+    for item in items:
+        digest = str(item.get("chunk_content_hash") or "")
+        position = by_hash.get(digest) if digest else None
+        if position is None:
+            mine = _text_words(item.get("content", ""))
+            for index, other in enumerate(words):
+                smaller, larger = sorted((len(mine), len(other)))
+                if smaller and larger and smaller / larger >= length_ratio and len(mine & other) / max(len(mine | other), 1) >= share:
+                    position = index
+                    break
+        if position is None:
+            if digest:
+                by_hash[digest] = len(kept)
+            kept.append(item)
+            words.append(_text_words(item.get("content", "")))
+        else:
+            winner = kept[position]
+            winner.setdefault("also_found_in", []).append(f"{item.get('document_id', '')}/{item.get('chunk_id', '')}")
+    return kept
 
 
 @dataclass
@@ -141,6 +244,8 @@ class EvidencePackage:
     reranking_latency_ms: float
     total_latency_ms: float
     source_chunk_ids: List[str]
+    # Summary of the relevance selection (scorer, status, thresholds, counts, parts covered, insufficient evidence) and what it dropped.
+    selection: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)
@@ -247,7 +352,9 @@ def retrieve_evidence(
                 client=qdrant_client,
             )
             if use_hybrid:
-                fusion = _fuse_with_keywords(conn, query, candidates, eff_filters, top_k, qdrant_client, collection_name)
+                # library names the question mentions are weighed by the keyword search too
+                boost = " ".join(getattr(plan, "entity_terms", None) or [])
+                fusion = _fuse_with_keywords(conn, f"{query} {boost}".strip(), candidates, eff_filters, top_k, qdrant_client, collection_name)
 
         t_retrieval = (time.perf_counter() - t0) * 1000.0
         candidate_count = len(candidates)
@@ -335,6 +442,8 @@ def retrieve_evidence(
             return (0 if has_rerank else 1, r_val, q_val, cid)
 
         sorted_items = sorted(reranked_items, key=sort_key)
+        if getattr(plan, "near_dedupe", False):
+            sorted_items = dedupe_near_duplicates(sorted_items)
 
         if eff_mode == "FILTERED_LIST" or eff_completeness:
             # Group by document_id to select representative chunks per document
@@ -390,6 +499,7 @@ def retrieve_evidence(
                     tags=item.get("tags") or [],
                     source_start_line=item.get("source_start_line"),
                     source_end_line=item.get("source_end_line"),
+                    also_found_in=list(item.get("also_found_in") or []),
                 )
             )
 
@@ -432,6 +542,7 @@ def retrieve_evidence_multi_query(
     retrieval_mode: str = "SEMANTIC",
     completeness_required: bool = False,
     plan: Optional[Any] = None,
+    hybrid: Optional[bool] = None,
 ) -> EvidencePackage:
     """
     Multi-query retrieval: runs Qdrant search for each query in `queries`,
@@ -443,6 +554,11 @@ def retrieve_evidence_multi_query(
 
     For FILTERED_LIST mode (completeness), falls through to single-query
     retrieve_evidence since scroll already handles completeness.
+
+    When the plan carries `query_weights` (smart retrieval), the searches are not merged by best score: every query's vector ranking AND
+    its keyword ranking are combined by weighted Reciprocal Rank Fusion, the first query (the person's own question) weighing most.
+    `plan.entity_terms` (library names the question mentions) are added to every keyword search; `plan.near_dedupe` folds repeats of the
+    same text into the best chunk. `hybrid` overrides whether keyword search is used (default: as for a single query).
     """
     if not queries:
         raise ValueError("At least one query must be provided.")
@@ -467,7 +583,16 @@ def retrieve_evidence_multi_query(
     import time as _time
     start_total = _time.perf_counter()
 
-    active_reranker = reranker or default_reranker()
+    # Relevance selection scores the candidates itself (with the model reranker, against the question and the intent), so the
+    # first-stage order here is the fused vector + keyword one: the model is not asked twice.
+    relevance_refs = getattr(plan, "relevance", None) if plan is not None else None
+    from src.config import cfg as _relevance_cfg
+    use_relevance = bool(relevance_refs) and _relevance_cfg.RELEVANCE_SELECTION
+    if use_relevance and reranker is None:
+        from src.retrieval.reranker import HybridReranker
+        active_reranker = HybridReranker()
+    else:
+        active_reranker = reranker or default_reranker()
     eff_filters: Dict[str, Any] = dict(filters) if filters else {}
     if plan is not None and getattr(plan, "structured_filters", None) and not eff_filters:
         eff_filters = dict(plan.structured_filters)
@@ -479,22 +604,47 @@ def retrieve_evidence_multi_query(
         close_conn = True
         from src.config import cfg as _cfg
         use_hybrid = _cfg.HYBRID_SEARCH
+    if hybrid is not None:
+        use_hybrid = hybrid
     close_qdrant = False   # the shared client is never closed per request
     if qdrant_client is None:
         qdrant_client = get_shared_qdrant_client()
+
+    query_weights = list(getattr(plan, "query_weights", None) or [])
+    entity_terms = list(getattr(plan, "entity_terms", None) or [])
 
     try:
         # ── Step 1: Gather and merge candidates from all sub-queries ──────────
         merged_candidates: Dict[str, Dict[str, Any]] = {}
         t_retrieval_start = _time.perf_counter()
 
-        clean_queries = [q.strip() for q in queries if q and q.strip()]
+        paired = [(q.strip(), (query_weights[i] if i < len(query_weights) else _relevance_cfg.SEARCH_WEIGHT_ALTERNATIVE)) for i, q in enumerate(queries) if q and q.strip()]
+        clean_queries = [q for q, _ in paired]
+        weighted = bool(query_weights)
         # One embedding request for all sub-queries (they used to be requested one after another).
         if embedder_fn:
             vectors = [embedder_fn(q) for q in clean_queries]
         else:
             vectors = embed_query_texts(clean_queries)
 
+        # Intent check by meaning: a search that is not close, in the embedding model's own measure, to the person's question (or to the
+        # need read from it) has drifted to another subject, and is not run. Costs nothing extra: these vectors are needed anyway.
+        min_similarity = getattr(plan, "min_similarity", None)
+        roles = list(getattr(plan, "query_roles", None) or [])
+        if min_similarity and len(roles) == len(paired):
+            references = [v for v, role in zip(vectors, roles) if role in ("original", "need")]
+            kept = []
+            for index, (role, vec) in enumerate(zip(roles, vectors)):
+                if role in ("original", "need") or not references or max(_cosine(vec, ref) for ref in references) >= min_similarity:
+                    kept.append(index)
+                else:
+                    print(f"[retrieval] search dropped, too far from the question: {paired[index][0]!r}")
+            paired = [paired[i] for i in kept]
+            vectors = [vectors[i] for i in kept]
+            clean_queries = [q for q, _ in paired]
+            queries = list(clean_queries)
+
+        dense_rankings: List[List[str]] = []
         for q, qvec in zip(clean_queries, vectors):
             sub_candidates = search_qdrant(
                 query_vector=qvec,
@@ -503,6 +653,7 @@ def retrieve_evidence_multi_query(
                 collection_name=collection_name,
                 client=qdrant_client,
             )
+            dense_rankings.append([c["chunk_id"] for c in sorted(sub_candidates, key=lambda c: -float(c.get("qdrant_score", 0.0)))])
             for c in sub_candidates:
                 cid = c["chunk_id"]
                 if cid not in merged_candidates:
@@ -513,7 +664,10 @@ def retrieve_evidence_multi_query(
                         merged_candidates[cid] = c
 
         multi_fusion: Dict[str, float] = {}
-        if use_hybrid and merged_candidates:
+        if weighted and merged_candidates:
+            multi_fusion = _fuse_weighted(conn, paired, dense_rankings, merged_candidates, eff_filters, top_k, entity_terms,
+                                          use_hybrid, qdrant_client, collection_name)
+        elif use_hybrid and merged_candidates:
             _cands = list(merged_candidates.values())
             multi_fusion = _fuse_with_keywords(conn, queries[0], _cands, eff_filters, top_k, qdrant_client, collection_name)
             for _c in _cands:
@@ -525,6 +679,7 @@ def retrieve_evidence_multi_query(
 
         if not deduped_candidates:
             total_latency = (_time.perf_counter() - start_total) * 1000.0
+            from src.retrieval import relevance as _relevance
             return EvidencePackage(
                 query=queries[0],
                 filters=eff_filters if eff_filters else None,
@@ -540,6 +695,7 @@ def retrieve_evidence_multi_query(
                 reranking_latency_ms=0.0,
                 total_latency_ms=round(total_latency, 2),
                 source_chunk_ids=[],
+                selection=_relevance.empty_summary(_relevance.Settings.from_config(_relevance_cfg)) if use_relevance else {},
             )
 
         # ── Step 2: PostgreSQL authoritative hydration ────────────────────────
@@ -580,7 +736,24 @@ def retrieve_evidence_multi_query(
             return (0 if r is not None else 1, -(float(r) if r is not None else float("-inf")), -float(item.get("qdrant_score", 0.0)), str(item.get("chunk_id", "")))
 
         sorted_items = sorted(reranked_items, key=_sort_key)
-        final_slice = sorted_items[:top_n]
+        if getattr(plan, "near_dedupe", False):
+            sorted_items = dedupe_near_duplicates(sorted_items)
+        selection_summary: Dict[str, Any] = {}
+        if use_relevance and sorted_items:
+            from src.retrieval import relevance as _relevance
+            chosen = _relevance.select_evidence(
+                sorted_items, relevance_refs, _relevance.Settings.from_config(_relevance_cfg),
+                scorer=getattr(plan, "relevance_scorer", None) or _relevance.make_scorer(_relevance_cfg),
+                entities=list(entity_terms) + list(relevance_refs.get("entities") or []), max_keep=top_n)
+            final_slice = chosen.items
+            selection_summary = {**chosen.summary, "dropped_chunks": chosen.dropped}
+            print(f"[relevance] {json.dumps({k: v for k, v in chosen.summary.items() if k != 'thresholds'}, ensure_ascii=False, default=str)}")
+        elif use_relevance:
+            from src.retrieval import relevance as _relevance
+            selection_summary = _relevance.empty_summary(_relevance.Settings.from_config(_relevance_cfg))
+            final_slice = []
+        else:
+            final_slice = sorted_items[:top_n]
 
         # ── Step 5: Package EvidenceItems ─────────────────────────────────────
         evidence_items: List[EvidenceItem] = []
@@ -613,6 +786,8 @@ def retrieve_evidence_multi_query(
                     tags=item.get("tags") or [],
                     source_start_line=item.get("source_start_line"),
                     source_end_line=item.get("source_end_line"),
+                    also_found_in=list(item.get("also_found_in") or []),
+                    score_detail=dict(item.get("score_detail") or {}),
                 )
             )
 
@@ -632,6 +807,7 @@ def retrieve_evidence_multi_query(
             reranking_latency_ms=round(t_rerank, 2),
             total_latency_ms=round(total_latency, 2),
             source_chunk_ids=[item.chunk_id for item in evidence_items],
+            selection=selection_summary,
         )
 
     finally:

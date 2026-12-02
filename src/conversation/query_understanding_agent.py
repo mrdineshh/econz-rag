@@ -43,179 +43,124 @@ class QueryUnderstandingResult:
     source: str
     rationale: str
     continues_list: bool = False     # the user asks for the next part of a list that was shown in pieces
+    # What was understood, in layers. Every field below has a default and comes last, so every existing constructor still works.
+    original_query: str = ""         # exactly what the person typed
+    corrected_query: str = ""        # the original with only the safe spelling corrections made (see query_vocab.py)
+    normalized_query: str = ""       # the corrected query in the form the keyword rules read (acronyms and phrases made plain)
+    # (the final standalone retrieval query is `standalone_query`)
+    intent: str = ""                 # find_solution | explain | list | compare | how_to | price | deliverable | chat | other
+    entities: List[Dict[str, str]] = field(default_factory=list)       # [{"text": ..., "type": industry|product|capability|technology|company|other}]
+    subject: str = ""                # what the question is mainly about
+    answer_type: str = ""            # single_solution | list | comparison | explanation | steps | yes_no | document
+    corrections: List[Dict[str, Any]] = field(default_factory=list)    # spelling changes and doubts: [{original, suggestion, score, applied}]
+    need: Any = None                 # the need_reader.Need read in the same call (smart retrieval), or None
 
 
 # ---------------------------------------------------------------------------
 # FUZZY NLP LAYER
 # ---------------------------------------------------------------------------
 
-_ACRONYM_MAP: Dict[str, str] = {
-    "bfsi": "banking financial services insurance",
-    "nbfc": "non-banking financial company",
-    "ites": "information technology enabled services",
-    "it/ites": "information technology enabled services",
-    "ecomm": "ecommerce",
-    "ecom": "ecommerce",
-    "gws": "google workspace",
-    "gcp": "google cloud platform",
-    "ai/ml": "artificial intelligence machine learning",
-    "genai": "generative ai",
-    "llm": "large language model",
-    "ppt": "presentation",
-    "pptx": "presentation",
-    "uc": "use case",
-    "ucs": "use cases",
-    "pd": "pitch deck",
-    "crm": "customer relationship management",
-    "erp": "enterprise resource planning",
-    "pos": "point of sale",
-    "ehr": "electronic health record",
-    "kyc": "know your customer",
-    "aml": "anti money laundering",
-    "roi": "return on investment",
-    "thnx": "thanks",
-    "thx": "thanks",
-    "ty": "thank you",
-    "plz": "please",
-    "pls": "please",
-    "k": "okay",
-    "kk": "okay",
-    "np": "no problem",
-    "btw": "by the way",
-    "fyi": "for your information",
-    "imo": "in my opinion",
-    "tbh": "to be honest",
-    "lol": "laughing",
-    "asap": "as soon as possible",
-}
+# The plain-language data (acronyms, everyday typos, phrase equivalents, domain signal words, reference words) lives in
+# src/conversation/language_data.json and is read here: change the file, not the code. Names of industries and products are NOT in it;
+# they come from the library (query_vocab.py).
+from src.utils import language_data as _language
 
-_TYPO_CORRECTIONS: Dict[str, str] = {
-    "helathcare": "healthcare", "healtcare": "healthcare",
-    "healthcre": "healthcare", "helthcare": "healthcare",
-    "manufaturing": "manufacturing", "manufcturing": "manufacturing",
-    "maufacturing": "manufacturing", "manufactuing": "manufacturing",
-    "finacial": "financial", "finanical": "financial",
-    "insurnace": "insurance", "insurence": "insurance",
-    "pharamceutical": "pharmaceutical", "pharmceutical": "pharmaceutical",
-    "pharmaceutial": "pharmaceutical",
-    "ecomerce": "ecommerce", "ecommerece": "ecommerce", "ecommrece": "ecommerce",
-    "retial": "retail", "reatil": "retail",
-    "reccomend": "recommend", "recomend": "recommend", "recommed": "recommend",
-    "compaire": "compare", "comapre": "compare",
-    "summerize": "summarize", "sumarize": "summarize",
-    "genrate": "generate", "generte": "generate",
-    "creat": "create",
-    "retreive": "retrieve", "retireve": "retrieve",
-    "sysnthesis": "synthesis", "syntheis": "synthesis",
-    "capabilties": "capabilities", "capabiliites": "capabilities",
-    "capailities": "capabilities", "capabilites": "capabilities",
-    "presentaion": "presentation", "presentaiton": "presentation",
-    "presntation": "presentation", "presenation": "presentation",
-    "docuemnt": "document", "documet": "document",
-    "emaail": "email", "emial": "email",
-    "solutoin": "solution", "soluton": "solution",
-    "usecases": "use cases", "usecase": "use case",
-    "helo": "hello", "heloo": "hello", "hlelo": "hello",
-    "hii": "hi", "hiii": "hi",
-    "thnaks": "thanks", "thnks": "thanks", "tahnks": "thanks",
-    "thankyou": "thank you", "thnak": "thank",
-    "gret": "great", "awsome": "awesome",
-    "helpfull": "helpful", "uesful": "useful",
-    "waht": "what", "wht": "what", "hwo": "how",
-    "cna": "can", "yuo": "you", "taht": "that",
-    "teh": "the", "nad": "and", "adn": "and",
-    "jsut": "just", "dont": "don't", "doesnt": "doesn't",
-    "cant": "can't", "wont": "won't",
-}
+# Short forms that are also ordinary text ("k" a thousand, "pos" a position, "uc" a university). They are expanded only when the whole
+# message is that word, or when the person wrote it in capitals as an acronym.
+_AMBIGUOUS_SHORT_FORMS = _language.words("ambiguous_short_forms")
+_ACRONYM_MAP: Dict[str, str] = _language.mapping("acronyms")
+# Everyday words only, for the keyword-rule path that runs when no model is available. Misspelt industry and product names are NOT
+# listed: they are matched against the library's own vocabulary (query_vocab.py), so a new industry needs no code change.
+_TYPO_CORRECTIONS: Dict[str, str] = _language.mapping("typos_everyday")
+_SYNONYM_MAP: Dict[str, str] = _language.mapping("synonym_phrases")
 
-_SYNONYM_MAP: Dict[str, str] = {
-    "hey there": "hello", "heya": "hello",
-    "many thanks": "thank you", "much appreciated": "thank you",
-    "got it": "understood", "roger that": "understood",
-    "sounds good": "okay", "cool cool": "okay",
-    "that was very helpful": "thank you", "that was helpful": "thank you",
-    "that was great": "thank you", "very helpful": "thank you",
-    "well done": "great", "good job": "great", "great job": "great",
-    "show me": "list", "tell me about": "explain",
-    "gimme": "give me", "lemme see": "show me",
-    "walk me through": "explain", "break it down": "explain",
-    "what can you help with": "what can you do",
-    "what can u do": "what can you do",
-    "how can you help me": "what can you do",
-    "and how can you help me": "what can you do",
-    "banks": "banking", "financial sector": "financial services",
-    "fin services": "financial services", "fin tech": "fintech",
-    "health sector": "healthcare", "health industry": "healthcare",
-    "medical industry": "healthcare",
-    "tech industry": "information technology",
-    "online shopping": "ecommerce", "online store": "ecommerce",
-    "online stores": "ecommerce",
-    "drug companies": "pharmaceutical", "drug company": "pharmaceutical",
-    "factory floor": "manufacturing shop floor",
-    "cloud infra": "cloud infrastructure",
-    "gcp solution": "google cloud solution",
-    "g suite": "google workspace", "gsuite": "google workspace",
-    "ppt deck": "presentation", "slide deck": "presentation",
-    "slide show": "presentation",
-    "cold email": "outreach email", "intro email": "introduction email",
-    "write up": "document", "write-up": "document",
-    "one pager": "one-pager document", "1 pager": "one-pager document",
-    "exec summary": "executive summary", "exec deck": "executive presentation",
-}
+
+def _spelling_checked(raw: str):
+    """(the text with only the safe spelling corrections made, every correction and doubt found). Names come from the library's own
+    vocabulary (query_vocab.py); a failure to read it means no correction, never a wrong one."""
+    text = unicodedata.normalize("NFKC", (raw or "").strip())
+    try:
+        from src.conversation import query_vocab
+        return query_vocab.correct(text)
+    except Exception as exc:
+        print(f"[query_understanding_agent] spelling check skipped ({type(exc).__name__}: {exc})")
+        return text, []
 
 
 def _normalize_text(raw: str) -> str:
-    text = unicodedata.normalize("NFKC", raw.strip())
+    """
+    The form the keyword rules read: names spelt as the library spells them, acronyms and a few phrases made plain.
+    Only whole words and phrases are ever replaced (never part of a longer word), and an ambiguous short form ("pos", "pd", "k") is
+    expanded only when it is the whole message or was written in capitals.
+    """
+    text, _ = _spelling_checked(raw)
+    acronyms, typos, synonyms = _language.mapping("acronyms"), _language.mapping("typos_everyday"), _language.mapping("synonym_phrases")
+    ambiguous = _language.words("ambiguous_short_forms")
     words = text.split()
+    only_word = len(words) == 1
     corrected = []
     for word in words:
         clean_word = re.sub(r"[^\w/]", "", word.lower())
-        if clean_word in _TYPO_CORRECTIONS:
-            corrected.append(_TYPO_CORRECTIONS[clean_word])
-        elif clean_word in _ACRONYM_MAP:
-            corrected.append(_ACRONYM_MAP[clean_word])
+        written_as_acronym = len(clean_word) >= 2 and re.sub(r"[^\w/]", "", word).isupper()
+        if clean_word in typos:
+            corrected.append(typos[clean_word])
+        elif clean_word in acronyms and (clean_word not in ambiguous or only_word or written_as_acronym):
+            corrected.append(acronyms[clean_word])
         else:
             corrected.append(word.lower())
     text = " ".join(corrected)
-    sorted_synonyms = sorted(_SYNONYM_MAP.keys(), key=len, reverse=True)
-    for phrase in sorted_synonyms:
-        if phrase in text:
-            text = text.replace(phrase, _SYNONYM_MAP[phrase])
+    for phrase in sorted(synonyms, key=len, reverse=True):
+        text = re.sub(rf"(?<![\w-]){re.escape(phrase)}(?![\w-])", synonyms[phrase], text)
     return text.strip()
 
 
 # Strong RAG signal keywords - if present, it is NOT a CHAT query
-_RAG_SIGNAL_WORDS: List[str] = [
-    "banking", "financial services", "insurance", "bfsi",
-    "healthcare", "hospital", "clinical", "patient", "medical",
-    "manufacturing", "factory", "factories", "plant", "shop floor", "industrial",
-    "retail", "ecommerce", "merchandising", "omnichannel",
-    "nbfc", "non-banking", "microfinance",
-    "pharmaceutical", "pharma", "drug", "clinical trial",
-    "cloud", "google cloud", "gcp", "kubernetes", "devops", "serverless",
-    "google workspace", "gmail", "drive", "meet",
-    "digital native", "saas", "startup", "tech startup",
-    "it services", "information technology", "bpo", "system integrator",
-    "fintech", "financial technology", "payments", "fraud", "kyc",
-    "use case", "use cases", "pitch", "presentation", "email",
-    "document", "one-pager", "one pager", "exec brief", "executive brief",
-    "generate", "create", "build", "draft",
-    "list", "fetch", "show all", "find all",
-    "compare", "comparison", "versus", "difference",
-    "capability", "capabilities", "solution", "solutions",
-    "feature", "features", "integrate", "integration",
-    "apply", "adapt", "synthesize", "synthesis", "leverage",
-    "opportunity", "case study", "case studies",
-    "fraud detection", "supply chain", "inventory", "loan", "credit",
-    "erp", "crm", "vertex ai", "gemini", "machine learning",
-    "recommendation", "workflow", "automation",
-    "return on investment", "know your customer", "anti money laundering",
-]
+_RAG_SIGNAL_WORDS: List[str] = _language.lines("rag_signal_words")
+
+
+# Action words take verb endings ("create" also matches "creating"); every other signal takes only a plural ("case" matches "cases"),
+# so "meet" is not found in "meeting" nor "drive" in "driving".
+_VERB_SIGNALS = _language.words("verb_signals")
+
+
+def _signal_pattern(signal: str, verbs=None) -> str:
+    """The signal as a whole word or phrase, with only the endings that keep its meaning."""
+    if signal in (verbs if verbs is not None else _VERB_SIGNALS):
+        if signal.endswith("e"):
+            return re.escape(signal[:-1]) + r"(?:e|es|ed|d|ing)"
+        return re.escape(signal) + r"(?:s|es|ed|ing)?"
+    if signal.endswith("y"):
+        return re.escape(signal[:-1]) + r"(?:y|ies)"
+    return re.escape(signal) + r"(?:s|es)?"
+
+
+_signal_cache: dict = {}
+
+
+def _signal_regex():
+    """The domain-word pattern, rebuilt when the language data file changes."""
+    stamp = _language.version()
+    if _signal_cache.get("stamp") != stamp:
+        words = _language.lines("rag_signal_words")
+        verbs = _language.words("verb_signals")
+        _signal_cache.update(stamp=stamp, regex=re.compile(
+            r"(?<![a-z0-9])(?:" + "|".join(_signal_pattern(s, verbs) for s in sorted(words, key=len, reverse=True)) + r")(?![a-z0-9])"))
+    return _signal_cache["regex"]
 
 
 def _has_strong_rag_signal(text: str) -> bool:
-    t = text.lower()
-    return any(signal in t for signal in _RAG_SIGNAL_WORDS)
+    """
+    Whether the text contains a domain word: one from the language data, or (dynamically) the name of an industry or product the library
+    holds. Whole words only: "meet" is not found in "meeting", "plant" not in "implant".
+    """
+    low = text.lower()
+    if _signal_regex().search(low):
+        return True
+    try:
+        from src.conversation import query_vocab
+        return query_vocab.mentions_a_library_name(low)
+    except Exception:                       # the library vocabulary is a bonus: without it only the language data counts
+        return False
 
 
 _CHAT_PATTERNS: List[re.Pattern] = [
@@ -461,13 +406,15 @@ _COMPANY_INFO_RE = re.compile(
 
 # Words that point back to an earlier turn. Matched case-sensitively for "it" so the acronym "IT"
 # (IT services) does not count as a pronoun.
+def _word_alternatives(names) -> str:
+    return "|".join(re.escape(n).replace(r"\ ", r"\s+") for n in names)
+
+
 _REFERENTIAL_RE = re.compile(
-    r"(?i:\b(this|that|these|those|they|them|their|above|previous|earlier|same|former|latter|"
-    r"such|aforementioned)\b)|\bit\b|\bits\b"
+    r"(?i:\b(" + _word_alternatives(_language.lines("referential_words")) + r")\b)|\b("
+    + _word_alternatives(_language.lines("referential_words_case_sensitive")) + r")\b"
 )
-_FOLLOWUP_OPENER_RE = re.compile(
-    r"^\s*(and|also|then|but|so|ok|okay|what\s+about|how\s+about|why|more|another|else|next)\b", re.I
-)
+_FOLLOWUP_OPENER_RE = re.compile(r"^\s*(" + _word_alternatives(_language.lines("followup_openers")) + r")\b", re.I)
 
 
 _ORDINAL_OR_NEGATION_RE = re.compile(
@@ -817,8 +764,21 @@ Read the message the way a thoughtful colleague would; users write casually, wit
   "resolved_reference": "what this/it/above resolved to or empty string",
   "continues_list": false,
   "confidence": 0.95,
-  "rationale": "one sentence explaining classification"
+  "rationale": "one sentence explaining classification",
+  "corrected_query": "the user's message with spelling mistakes fixed and nothing else changed (same words, same order, same language)",
+  "intent": "find_solution|explain|list|compare|how_to|price|deliverable|chat|other",
+  "entities": [{"text": "words from the message", "type": "industry|product|capability|technology|company|other"}],
+  "subject": "what the message is mainly about, in a few words",
+  "answer_type": "single_solution|list|comparison|explanation|steps|yes_no|document",
+  "confirm_question": ""
 }
+
+## STRUCTURED READING (the extra fields above)
+- corrected_query: fix only spelling. Never reword, translate or add anything. If a SPELLING HINT in the user prompt fits the sentence, use it; if it does not fit, ignore it.
+- intent and answer_type say what kind of answer the person wants, from the meaning of the whole message, not from single words.
+- "something for X", "anything for X", "do we have X", "is there a tool for X" ask whether a solution EXISTS: intent find_solution, category RAG_QUERY. They are never a request for a deliverable unless the person uses a producing verb (draft, write, make, create, prepare) or names a format (email, deck, document). When such a message is unclear, ask what X means, not which format they want.
+- entities: only things the message itself names. Never add an industry or product the person did not mention.
+- confirm_question: leave empty. Fill it ONLY when a word could mean two different known names and the sentence does not settle it; then write one short question ("Did you mean X or Y?") and set confidence below 0.7. Never ask about something you can settle from the sentence.
 
 ## RULES
 1. CHAT response: warm, 2-3 sentences, mention you can help with: use cases, presentations, emails, pitch scripts, documents. Be natural and friendly.
@@ -840,19 +800,54 @@ except Exception:    # the prompt still works without the list
     pass
 
 
+# The spelling doubts of the message being understood. Carried in a context variable (not an extra argument), so the call
+# `_call_adk_agent(raw, normalized, history, prior)` keeps the shape that callers and test doubles already use.
+import contextvars
+_SPELLING_DOUBTS: "contextvars.ContextVar[Optional[List[Any]]]" = contextvars.ContextVar("spelling_doubts", default=None)
+
+# (how many recent and earlier turns are read, and the similarity that makes an earlier turn relevant, are settings:
+#  UNDERSTANDING_RECENT_TURNS, UNDERSTANDING_EARLIER_TURNS, UNDERSTANDING_EARLIER_MIN_SIMILARITY)
+
+
+def _select_history(history: List[Dict], message: str) -> List[Dict]:
+    """
+    The turns the model reads: the last few, and any older ones the message is clearly about. "And what about the one with the
+    pipeline?" can point at a turn ten messages back; keeping only the last three lost it. Chronological order is kept.
+    """
+    from src.config import cfg
+    history = list(history or [])
+    recent_turns = cfg.UNDERSTANDING_RECENT_TURNS
+    recent = history[-recent_turns:] if recent_turns else []
+    older = history[:-recent_turns] if recent_turns else history
+    if not older or not (message or "").strip():
+        return recent
+    try:
+        from rapidfuzz import fuzz
+    except ImportError:
+        return recent                     # without the package only the latest turns are read, as before
+    scored = []
+    for index, turn in enumerate(older):
+        about = f"{turn.get('user_query', '')} {turn.get('standalone_query', '')} {turn.get('assistant_text', '')}"
+        scored.append((fuzz.token_set_ratio(message.lower(), about.lower()), index))
+    keep = sorted(index for score, index in sorted(scored, reverse=True)[:cfg.UNDERSTANDING_EARLIER_TURNS] if score >= cfg.UNDERSTANDING_EARLIER_MIN_SIMILARITY)
+    return [older[i] for i in keep] + recent
+
+
 def _call_adk_agent(
     raw_query: str,
     normalized_query: str,
     conversation_history: List[Dict],
     prior_standalone: str,
     must_act: bool = False,
+    corrections: Optional[List[Any]] = None,
 ) -> QueryUnderstandingResult:
     import threading
     from google import genai
     from google.genai import types
+    from src.config import cfg
 
     history_text = ""
-    for turn in conversation_history[-3:]:
+    for turn in _select_history(conversation_history, raw_query):
         history_text += f"User: {turn.get('user_query', '')}\n"
         if turn.get("standalone_query"):
             history_text += f"Topic retrieved: {turn['standalone_query']}\n"
@@ -864,13 +859,17 @@ def _call_adk_agent(
             history_text += f"List shown: {turn['list_shown']}\n"
         history_text += "\n"
 
+    from src.conversation import query_vocab
+    spelling_hints = query_vocab.hints_for_prompt(corrections if corrections is not None else (_SPELLING_DOUBTS.get() or []))
     prompt = (
-        f"CONVERSATION HISTORY (last 3 turns):\n"
+        f"CONVERSATION HISTORY (the latest turns, plus any earlier turn this message is about):\n"
         f"{history_text or 'No prior turns.'}\n\n"
         f"PRIOR RETRIEVAL TOPIC: {prior_standalone or 'None'}\n\n"
         f"USER MESSAGE (raw):        \"{raw_query}\"\n"
         f"USER MESSAGE (normalized): \"{normalized_query}\"\n\n"
-        f"Analyse both raw and normalized message. Return JSON:"
+        + (f"SPELLING HINTS (possible misspellings of names the library uses; confirm each from the sentence):\n{spelling_hints}\n\n"
+           if spelling_hints else "")
+        + "Analyse both raw and normalized message. Return JSON:"
     )
     if must_act:
         prompt += (
@@ -907,6 +906,10 @@ def _call_adk_agent(
             _live_system_prompt = _AGENT_SYSTEM_PROMPT.replace(
                 "{{DYNAMIC_INDUSTRIES_BLOCK}}", _dynamic_block
             )
+            if _cfg.SMART_RETRIEVAL:
+                # Smart retrieval: the same call also says what is NEEDED (so no second call is made for it).
+                from src.conversation import need_reader
+                _live_system_prompt += need_reader.AGENT_ADDENDUM
 
             from src.utils.gemini_client import thinking_kwargs
             response = client.models.generate_content(
@@ -942,18 +945,41 @@ def _call_adk_agent(
             if category == QueryCategory.CHAT:
                 standalone = ""
 
+            confidence = float(parsed.get("confidence", 0.75))
+            chat_response = parsed.get("chat_response", "")
+            # A doubt the sentence does not settle is asked about once, never guessed (and never asked twice in a row: must_act).
+            confirm = " ".join(str(parsed.get("confirm_question") or "").split())[:_cfg.UNDERSTANDING_TEXT_CHARS]
+            if (confirm and confidence < _cfg.UNDERSTANDING_CONFIRM_BELOW and not must_act
+                    and category in (QueryCategory.RAG_QUERY, QueryCategory.DELIVERABLE, QueryCategory.DELIVERABLE_FOLLOWUP)):
+                print(f"[query_understanding_agent] unsure ({confidence}), asking: {confirm}")
+                category, chat_response = QueryCategory.CLARIFICATION, confirm
+
+            entities = [{"text": " ".join(str(e.get("text", "")).split())[:_cfg.UNDERSTANDING_TEXT_CHARS], "type": str(e.get("type", "other"))[:_cfg.UNDERSTANDING_LABEL_CHARS]}
+                        for e in (parsed.get("entities") or []) if isinstance(e, dict) and str(e.get("text", "")).strip()][:_cfg.UNDERSTANDING_MAX_ENTITIES]
+            need_found = None
+            if _cfg.SMART_RETRIEVAL and category in (QueryCategory.RAG_QUERY, QueryCategory.DELIVERABLE, QueryCategory.DELIVERABLE_FOLLOWUP):
+                from src.conversation import need_reader
+                from src.retrieval.industry_loader import live_industries
+                need_found = need_reader.from_dict(parsed, raw_query, history_text, list(live_industries()))
+
             result_holder.append(QueryUnderstandingResult(
                 category=category,
                 standalone_query=standalone,
                 deliverable_type=dtype,
                 deliverable_types=dtypes,
-                chat_response=parsed.get("chat_response", ""),
+                chat_response=chat_response,
                 active_industries=parsed.get("active_industries", []),
                 resolved_reference=parsed.get("resolved_reference", ""),
-                confidence=float(parsed.get("confidence", 0.75)),
+                confidence=confidence,
                 source="adk_agent",
                 rationale=parsed.get("rationale", ""),
                 continues_list=bool(parsed.get("continues_list", False)) and category == QueryCategory.RAG_QUERY,
+                corrected_query=" ".join(str(parsed.get("corrected_query") or "").split())[:_cfg.UNDERSTANDING_TEXT_CHARS],
+                intent=str(parsed.get("intent") or "")[:_cfg.UNDERSTANDING_LABEL_CHARS],
+                entities=entities,
+                subject=" ".join(str(parsed.get("subject") or "").split())[:_cfg.UNDERSTANDING_TEXT_CHARS],
+                answer_type=str(parsed.get("answer_type") or "")[:_cfg.UNDERSTANDING_LABEL_CHARS],
+                need=need_found,
             ))
         except Exception as exc:
             error_holder.append(exc)
@@ -961,7 +987,7 @@ def _call_adk_agent(
     from src.utils.stage_timing import in_context
     thread = threading.Thread(target=in_context(_run_gemini), daemon=True)      # (keeps this call in the turn's timing)
     thread.start()
-    thread.join(timeout=12)  # 12-second hard timeout
+    thread.join(timeout=cfg.UNDERSTANDING_TIMEOUT_S)  # after this long the keyword rules decide instead
 
     if result_holder:
         return result_holder[0]
@@ -990,18 +1016,83 @@ _ACTION_START_RE = re.compile(
 )
 
 
+_CLAUSE_SPLIT_RE = re.compile(r"[,;]|\b(?:" + _word_alternatives(_language.lines("clause_words")) + r")\b", re.I)
+# (the longest "simple" message and how alike a corrected question must be to count as a spelling fix are settings:
+#  UNDERSTANDING_SIMPLE_MAX_WORDS, SPELLING_TRUSTED_SIMILARITY)
+
+
+def _is_simple_message(raw_query: str, corrections: Optional[List[Any]] = None) -> bool:
+    """
+    Whether the deterministic rules may decide this message without the model: short, one clause, pointing at nothing earlier and
+    with no doubtful spelling. Anything longer, compound, referring back or unsure goes through the deeper (model) understanding.
+    """
+    text = (raw_query or "").strip()
+    from src.config import cfg
+    if len(text.split()) > cfg.UNDERSTANDING_SIMPLE_MAX_WORDS:
+        return False
+    if len(_CLAUSE_SPLIT_RE.findall(text)) > 1 or text.count("?") > 1:
+        return False
+    if _REFERENTIAL_RE.search(text) or _FOLLOWUP_OPENER_RE.search(text) or _ORDINAL_OR_NEGATION_RE.search(text):
+        return False
+    return not any(not c.applied for c in (corrections or []))
+
+
+def _trusted_corrected(original: str, model_corrected: str, fallback: str) -> str:
+    """The model's corrected wording, only when it really is the same sentence with spelling fixed (not a rewrite or a translation)."""
+    candidate = " ".join((model_corrected or "").split())
+    if not candidate:
+        return fallback
+    try:
+        from rapidfuzz import fuzz
+        similarity = fuzz.ratio(original.lower(), candidate.lower())
+    except ImportError:
+        import difflib
+        similarity = 100.0 * difflib.SequenceMatcher(None, original.lower(), candidate.lower()).ratio()
+    from src.config import cfg
+    return candidate if similarity >= cfg.SPELLING_TRUSTED_SIMILARITY else fallback
+
+
 def understand_query(
     raw_query: str,
     conversation_history: Optional[List[Dict]] = None,
     prior_standalone: str = "",
 ) -> QueryUnderstandingResult:
     """
-    Main entry point for intelligent query understanding.
+    Main entry point for query understanding. Adds the layers of what was understood to whatever the steps below decide:
+    the original words, the spelling-corrected words (only safe corrections, see query_vocab.py), the normalised form the keyword rules
+    read, and every correction or doubt found, so nothing is changed silently.
+    """
+    from dataclasses import replace as _replace
+    original = raw_query or ""
+    corrected, found = _spelling_checked(original)
+    token = _SPELLING_DOUBTS.set(found)
+    try:
+        result = _understand_core(raw_query, conversation_history, prior_standalone, found)
+    finally:
+        _SPELLING_DOUBTS.reset(token)
+    return _replace(
+        result,
+        original_query=original,
+        corrected_query=_trusted_corrected(original, result.corrected_query, corrected),
+        normalized_query=_normalize_text(original) if original.strip() else "",
+        corrections=[{"original": c.original, "suggestion": c.suggestion, "score": c.score, "applied": c.applied} for c in found],
+    )
+
+
+def _understand_core(
+    raw_query: str,
+    conversation_history: Optional[List[Dict]] = None,
+    prior_standalone: str = "",
+    corrections: Optional[List[Any]] = None,
+) -> QueryUnderstandingResult:
+    """
+    The decision itself.
 
     Pipeline:
-      1. Fuzzy NLP normalization (typos, acronyms, synonyms) - 0ms
-      2. Fast deterministic path - handles ~70% of queries
-      3. ADK/Gemini agent - handles complex/ambiguous queries
+      1. Small talk and "what can you write" questions: fixed answers, no model
+      2. The model reads the message (live default), with the spelling doubts as hints
+      3. The keyword rules, for simple messages only, and as the fallback when the model is unavailable
+      4. Anything not simple goes to the model even when the rules have a guess
 
     Args:
         raw_query:            User raw input (may have typos, informal language, abbreviations)
@@ -1079,6 +1170,15 @@ def understand_query(
     normalized = _normalize_text(raw_query)
     result = _fast_path(raw_query, normalized, prior_standalone)
     if result is not None:
-        return result
+        # The rules decide only what is plainly simple. A longer, compound, referring or doubtful message gets the deeper
+        # reading, and the rules' answer stands in if that reading is not available.
+        if result.category == QueryCategory.CHAT or _is_simple_message(raw_query, corrections):
+            return result
+        try:
+            deeper = _call_adk_agent(raw_query, normalized, history, prior_standalone)
+        except Exception as exc:
+            print(f"[query_understanding_agent] deeper reading failed ({type(exc).__name__}); keeping the rule result")
+            return result
+        return deeper if deeper.source != "fallback" else result
 
     return _call_adk_agent(raw_query, normalized, history, prior_standalone)

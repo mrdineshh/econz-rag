@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import os
 import re
-from typing import TYPE_CHECKING, List, Tuple
+from typing import TYPE_CHECKING, Any, List, Optional, Tuple
 
 if TYPE_CHECKING:
     from src.retrieval.retrieval_pipeline import EvidenceItem, EvidencePackage
@@ -399,10 +399,21 @@ _LENGTH_RULES_ENUMERATION = """\
 - Prioritise direct FACT-level evidence over speculative extrapolation.
 """
 
+def _concise_rules() -> str:
+    """The short-answer instruction, with the limits taken from the settings (ANSWER_MAX_*), the same ones the trimming step enforces."""
+    from src.config import cfg
+    return (
+        "\n## KEEP IT SHORT (this overrides any longer layout above)\n"
+        f"- At most {cfg.ANSWER_MAX_SECTIONS} sections: only the subjects that best meet what was asked, the best one first.\n"
+        f'- In each section: at most {cfg.ANSWER_MAX_CHALLENGE} "Challenge", {cfg.ANSWER_MAX_SOLUTION} "Solution" and {cfg.ANSWER_MAX_OUTCOME} '
+        '"Outcome" bullets. Choose the points that answer what was asked.\n'
+        "- Never say the same thing twice, in one section or across sections. Do not list what each job role can do; say what can be done.\n"
+    )
+
 _USER_PROMPT_TEMPLATE = """\
 {conversation_block}## User Query
 {query}
-
+{plan_block}
 ## Response Context
 Knowledge focus: {knowledge_type_hint}
 
@@ -417,6 +428,32 @@ Follow all rules in your system prompt exactly.
 
 # ── Public API ─────────────────────────────────────────────────────────────────
 
+def _plan_block(plan: Any, original_question: str, query: str, coverage: List[str]) -> str:
+    """What the writer is told beyond the query: the person's own words, the kind of answer wanted, and how well the library covers it."""
+    lines: List[str] = []
+    original = " ".join((original_question or "").split())
+    if original and original.lower() != " ".join((query or "").split()).lower():
+        lines.append(f"\n## The user's own words (answer THIS question; the line above is how it was understood)\n{_sanitize_text(original)}\n")
+    if plan is not None:
+        lines.append(f"\n## Kind of answer wanted\n{plan.label}\n")
+    if coverage:
+        lines.append("\n## How well the library covers this question\n" + "\n".join(f"- {_sanitize_text(c)}" for c in coverage) + "\n")
+    return "".join(lines)
+
+
+def _plan_rules(plan: Any) -> str:
+    """The system-prompt block for an answer plan: its shape, and the rules every answer follows."""
+    parts = ["\n## ANSWER SHAPE FOR THIS QUESTION (this replaces any layout described above)\n" + plan.instruction.strip()]
+    if plan.common_rules.strip():
+        parts.append("\n## RULES FOR EVERY ANSWER\n" + plan.common_rules.strip())
+    if plan.technical:
+        parts.append("\n## HOW IT IS DONE\nThe person asked how something is done or how it works. Describe it as asked, in order and in "
+                     "specific terms; the rule above about describing only what it does for the customer does not apply to this answer.")
+    parts.append('\n## EXTRA OUTPUT FIELD\n`not_covered`: a list of short phrases naming what the user asked for that the evidence does not cover '
+                 "(empty when everything is covered).")
+    return "\n".join(parts) + "\n"
+
+
 def build_prompt(
     query: str,
     evidence_package: "EvidencePackage",
@@ -425,6 +462,10 @@ def build_prompt(
     conversation_context: str = "",
     answer_mode: str = "",
     guidance: str = "",
+    concise: bool = False,
+    answer_plan: Any = None,
+    original_question: str = "",
+    coverage: Optional[List[str]] = None,
 ) -> Tuple[str, str, List[str]]:
     """
     Build the (system_prompt, user_prompt, included_chunk_ids) tuple.
@@ -476,14 +517,22 @@ def build_prompt(
         length_rules = _LENGTH_RULES_ENUMERATION
     else:
         length_rules = _LENGTH_RULES_SUMMARY
-    base_system = _SYSTEM_PROMPT_TEMPLATE.format(intent=intent.value, length_rules=length_rules)
+    # An answer plan (from what the question means) gives the answer its own shape, unless the long-standing layout is meant to apply (a
+    # list of use cases, one use case in detail), the answer reworks an earlier one, or it is ideas.
+    shaped = answer_plan is not None and not answer_plan.keep_template and answer_mode not in ("refine", "ideas")
+    base_system = _SYSTEM_PROMPT_TEMPLATE.format(intent=intent.value, length_rules="" if shaped else length_rules)
 
     # Append intent-specific instruction block if available. (Ideas mode has its own complete format, and
-    # the synthesis block's "Challenge, Solution, Outcome" layout would contradict it.)
-    addendum = "" if answer_mode == "ideas" else _INTENT_SYSTEM_ADDENDUM.get(intent.value, "")
+    # the synthesis block's "Challenge, Solution, Outcome" layout would contradict it; so does a shaped answer.)
+    addendum = "" if (answer_mode == "ideas" or shaped) else _INTENT_SYSTEM_ADDENDUM.get(intent.value, "")
     system_prompt = base_system + addendum if addendum else base_system
+    if shaped:
+        system_prompt += _plan_rules(answer_plan)
     if any(getattr(i, "doc_type", "") == "user-attachment" for i in evidence_package.items):
         system_prompt += _USER_MATERIAL_RULES
+    # (a complete list and a rework of an earlier answer keep their own length)
+    if concise and not shaped and answer_mode != "refine" and intent != IntentType.USE_CASE_DISCOVERY:
+        system_prompt += _concise_rules()
     if guidance.strip():
         system_prompt += _GUIDANCE_RULES
 
@@ -506,6 +555,7 @@ def build_prompt(
     user_prompt = _USER_PROMPT_TEMPLATE.format(
         conversation_block=conversation_block,
         query=query,
+        plan_block=_plan_block(answer_plan if shaped else None, original_question, query, list(coverage or [])),
         knowledge_type_hint=knowledge_type_hint,
         count=len(included_ids),
         evidence_blocks=evidence_blocks_str,

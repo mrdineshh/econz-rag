@@ -55,3 +55,5 @@ def _no_real_model(monkeypatch, request):
         return
     import src.utils.gemini_client as gc
     monkeypatch.setattr(gc, "_cached_client", _NoModelClient())
+    monkeypatch.setattr(gc, "_cached_vertex_client", _NoModelClient())
+    monkeypatch.delenv("SMART_RETRIEVAL", raising=False)      # tests of smart retrieval switch it on and fake the model
