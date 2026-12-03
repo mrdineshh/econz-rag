@@ -174,7 +174,7 @@ def test_follow_up_screening(text, ok):
     assert bool(clean_follow_up(text)) is ok
 
 
-def test_rendering_is_conversational():
+def test_rendering_is_conversational(legacy_style):
     from src.generation.render_markdown import render_sections_markdown as _render_sections_markdown
 
     md = _render_sections_markdown(_grounded("One paragraph answer.", follow_up="Want an example?"))
@@ -190,7 +190,7 @@ def test_rendering_is_conversational():
 
 
 
-def test_use_case_lists_render_as_headed_bullets_with_bold_labels():
+def test_use_case_lists_render_as_headed_bullets_with_bold_labels(legacy_style):
     from src.generation.render_markdown import render_sections_markdown as _render_sections_markdown
 
     g = GroundedResponse(
@@ -207,7 +207,7 @@ def test_use_case_lists_render_as_headed_bullets_with_bold_labels():
     assert "- **Outcome:** faster onboarding." in md
 
 
-def test_a_use_case_is_always_challenge_solution_outcome_even_if_written_as_prose():
+def test_a_use_case_is_always_challenge_solution_outcome_even_if_written_as_prose(legacy_style):
     from src.generation.render_markdown import render_sections_markdown
 
     g = GroundedResponse(
@@ -222,7 +222,7 @@ def test_a_use_case_is_always_challenge_solution_outcome_even_if_written_as_pros
     assert [l.split(":**")[0] for l in lines] == ["- **Challenge", "- **Solution", "- **Outcome"]
 
 
-def test_the_prompt_demands_the_single_use_case_format():
+def test_the_prompt_demands_the_single_use_case_format(legacy_style):
     system, _, _ = build_prompt("describe the use case", _package(), IntentType.FACTUAL_LOOKUP)
     assert "DESCRIBING A USE CASE" in system and '"Challenge: ..."' in system and '"Outcome: ..."' in system
 
@@ -279,7 +279,7 @@ def test_give_more_detail_is_a_refinement():
     assert is_refinement_request("give more detail", PRIOR) and is_refinement_request("in more detail please", PRIOR)
 
 
-def test_elaboration_labels_become_separate_bullets_even_when_packed():
+def test_elaboration_labels_become_separate_bullets_even_when_packed(legacy_style):
     from src.generation.render_markdown import render_sections_markdown
 
     g = GroundedResponse(query="q", intent="FACTUAL_LOOKUP", chunk_ids_used=["c1"], sections=[GroundedSection(
@@ -328,7 +328,7 @@ def test_choose_compare_rank_questions_are_follow_ups_about_the_last_answer():
         assert not is_analysis_followup(q, prior), q
 
 
-def test_the_analysis_constraint_asks_for_a_direct_paragraph_not_the_list_layout():
+def test_the_analysis_constraint_asks_for_a_direct_paragraph_not_the_list_layout(legacy_style):
     from src.conversation.followup import refinement_constraint
     hint = refinement_constraint("analysis", 400)
     assert "ANSWER THE QUESTION DIRECTLY" in hint and "paragraph" in hint and "Do NOT list every item" in hint

@@ -94,18 +94,7 @@ from src.context.context_builder import ContextBuilder
 from src.context.context_optimizer import ContextOptimizer
 
 
-# Intent-aware top_k / top_n defaults
-# FILTERED_LIST: high top_k so the scroll catches all docs (scroll ignores top_n anyway)
-# COMPARISON: wider pool across multiple industries
-# SYNTHESIS: moderately wide for cross-domain candidate coverage
-# SEMANTIC / default: current proven defaults
-_TOP_K_BY_MODE = {
-    "FILTERED_LIST":   (300, 200),
-    "COMPARISON":      (50, 20),
-    "SYNTHESIS":       (40, 15),
-    "SEMANTIC":        (30, 10),
-    "BROAD_DISCOVERY": (20, 8),
-}
+# (the search depth and the number of chunks kept for each retrieval mode are settings: cfg.mode_limits, src/config.py)
 
 
 def _rebuild_evidence(ids: List[str], query: str, state: ConversationState):
@@ -146,6 +135,16 @@ def without_use_case_labels(grounded):
         claims = [c.model_copy(update={"text": _USE_CASE_LABEL_RE.sub("", c.text or "", count=1) or c.text}) for c in section.claims]
         sections.append(section.model_copy(update={"claims": claims}))
     return grounded.model_copy(update={"sections": sections})
+
+
+def _composes_a_use_case(plan, retrieval_mode, knowledge_type, query, need) -> bool:
+    """Whether the request asks the system to COMPOSE something from the library (so the scope check decides, and may send it to the use-case ideas path), as
+    opposed to asking a question the library answers or does not. Earlier: any SYNTHESIS retrieval mode or synthesis knowledge type, which the rule-based
+    planner assigns by keywords ("the proposed solution", "optimize"), so an ordinary question about how something works was handled as a request to write a
+    new use case. With smart retrieval (SCOPE_GATE_ADVISORY) only an explicit ask to create / design a use case, or a named target domain, counts."""
+    if cfg.SCOPE_GATE_ADVISORY and cfg.SCOPE_GATE_EXPLICIT_COMPOSITION and need is not None:
+        return bool(cfg.SCOPE_GATE) and (wants_new_use_case(query) or bool(getattr(plan, "target_domain", "")))
+    return needs_scope_check(plan, retrieval_mode, knowledge_type, query)
 
 
 def _asks_to_make_something(user_query: str) -> bool:
@@ -318,7 +317,8 @@ def _try_refine_turn(
                    "would apply, and the next step. Use only what the evidence says about the capability; do not invent "
                    "roles, figures, methods or results.")
         else:
-            ask = f"Describe '{pointed.label}' in more detail: its challenge, its solution and its outcome."
+            ask = (f"Describe '{pointed.label}' in more detail: its challenge, its solution and its outcome." if cfg.ANSWER_STYLE == "legacy" else
+                   f"Explain '{pointed.label}' in more detail: what it is, the problem it addresses, how it works as far as the evidence says, and what it delivers.")
         prior_standalone = pointed.label
 
     # (Related library chunks are not added to an answer built from the user's own file: they are unrelated to it.)
@@ -515,6 +515,14 @@ def process_conversation_turn(
         _finish_shadow_reading(shadow, user_query, response)
         return response
     finally:
+        if response is not None:
+            try:
+                from src.conversation import turn_reader as _tr
+                stage_timing.note("route", _tr.route_of(response))
+                stage_timing.note("evidence_basis", getattr(getattr(response, "grounded_response", None), "evidence_basis", "") or "")
+            except Exception:
+                pass
+        stage_timing.note("profile", cfg.RAG_PROFILE or "default")
         _trace = stage_timing.finish_trace()
         if response is not None:
             response.trace = _trace
@@ -1145,23 +1153,8 @@ def _process_conversation_turn_unlocked(
             vocab=_query_vocab.get_vocabulary(),
         )
         print(f"[query_plan] {json.dumps(_search.trace(), ensure_ascii=False)}")
-        _plan_now = resolved_query.retrieval_plan
-        if _plan_now is not None:
-            _plan_now.search_queries = _search.texts()
-            _plan_now.query_weights = _search.weights()       # (read by the retrieval: weighted rank fusion across the searches)
-            _plan_now.query_roles = [q.role for q in _search.queries]
-            _plan_now.min_similarity = cfg.SEARCH_MIN_SIMILARITY      # a search too far from the question, by meaning, is not run
-            _plan_now.entity_terms = _search.entities         # library names the question mentions: weighed by the keyword search
-            _plan_now.near_dedupe = True                      # the same text found twice is shown once, naming where else it was
-            # What every candidate chunk is judged against (src/retrieval/relevance.py): the person's own question and the understood
-            # need, never just a rewritten search phrase; the separate parts of a multi-part question; and the named entities.
-            _plan_now.relevance = {
-                "question": _search.primary,
-                "intent": _need.need,
-                "parts": list(_need.capabilities) if len(_need.capabilities) >= 2 else [],
-                "entities": [e.get("text", "") for e in (getattr(_understanding, "entities", None) or [])
-                             if e.get("type") in cfg.RELEVANCE_ENTITY_TYPES],
-            }
+        # (the searches, their weights, the drift check, the entity terms and what every chunk is judged against: one place, shared with the benchmark)
+        _query_plan.configure_plan(resolved_query.retrieval_plan, _search, _need, getattr(_understanding, "entities", None))
         # Two roles, kept apart: the person's own question leads the SEARCH and its ranking (above). What is handed to the coverage
         # check and to the writer of the answer is the understood need: a bare word such as "pharmacovigilance" made the writer explain
         # the term in general instead of drawing on the library, and the answer was then refused as not backed by it.
@@ -1240,7 +1233,7 @@ def _process_conversation_turn_unlocked(
     # Derive intent-aware top_k / top_n from the plan mode (caller params are overridden
     # by plan mode when the plan provides higher-precision guidance)
     plan_mode = retrieval_mode if retrieval_mode else "SEMANTIC"
-    default_top_k, default_top_n = _TOP_K_BY_MODE.get(plan_mode, (top_k, top_n))
+    default_top_k, default_top_n = cfg.mode_limits(plan_mode, (top_k, top_n))
     eff_top_k = max(top_k, default_top_k)
     eff_top_n = max(top_n, default_top_n)
 
@@ -1254,7 +1247,9 @@ def _process_conversation_turn_unlocked(
     )
 
     if use_multi_query:
-        evidence_pkg = retrieve_evidence_multi_query(
+        from src.retrieval.adaptive import retrieve_adaptive
+        evidence_pkg = retrieve_adaptive(
+            retrieve_evidence_multi_query,
             queries=plan.search_queries,
             filters=retrieval_filters if retrieval_filters else None,
             top_k=eff_top_k,
@@ -1440,6 +1435,16 @@ def _process_conversation_turn_unlocked(
         except Exception as _rec_exc:
             print(f"[conversation_turn] Recovery pass error (ignored): {_rec_exc}")
 
+    try:
+        _sel = getattr(evidence_pkg, "selection", None) or {}
+        if _sel:
+            stage_timing.note("relevance", {"selected": _sel.get("selected"), "insufficient": bool(_sel.get("insufficient")),
+                                            "best": _sel.get("best_relevance"), "uncovered_parts": len(_sel.get("uncovered_parts") or [])})
+            if (_sel.get("adaptive") or {}).get("expanded") is not None:
+                stage_timing.note("adaptive_retrieval", {k: _sel["adaptive"].get(k) for k in ("expanded", "used", "reason") if k in _sel["adaptive"]})
+    except Exception:
+        pass
+
     # ── Scope gate: a request that would be composed from the library must be covered by it ──
     # Retrieval returns its nearest chunks however unrelated. Without this check a new topic got a
     # "use case" stitched from unrelated documents. Deliverables that build on the previous answer
@@ -1451,6 +1456,36 @@ def _process_conversation_turn_unlocked(
     _ideas_related: list = []  # the library cases those ideas were related to (title, industry, the job each would do)
     _gen_query = resolved_query.standalone_query     # what the answer is written to (ideas add the capability mapping)
     _plan_deliverable = getattr(getattr(plan, "deliverable_intent", None), "has_deliverable", False)
+
+    # Evidence expansion (capability_ideas.find_capability_evidence) widens the PHRASING and the depth of the search, never its scope: every
+    # search goes through the same retrieval as all others (its published-only rule included) with the caller's own filters and the limit the
+    # person stated themselves ("only banking use cases"). Attachments are the user's own material and never join a library search.
+    _expansion_filters = dict(filters) if filters else {}
+    if _need is not None and getattr(_need, "industry_only", ""):
+        _expansion_filters.setdefault("industry", _need.industry_only)
+    _expansion_trace: list = []
+
+    def _library_search(query):
+        return retrieve_evidence(
+            query=query, filters=_expansion_filters or None, top_k=30, top_n=5, plan=None, retrieval_mode="SEMANTIC",
+            completeness_required=False, embedder_fn=embedder_fn, reranker=reranker,
+        )
+
+    def _expand(request, seed_package=None):
+        """The staged search for related and distributed evidence: (package, CapabilityMatch); the package is None when it is insufficient."""
+        _stage("searching", "Looking for existing capabilities that could apply")
+        extra: dict = {}
+        if seed_package is not None:
+            extra["seed_package"] = seed_package
+        if _need is not None and getattr(_need, "capabilities", None):
+            # the need was already read: its capabilities are the searches, and it is not read a second time
+            extra["plan"] = (getattr(_need, "need", "") or request,
+                             list(dict.fromkeys([*_need.capabilities, *(getattr(_need, "search_queries", None) or [])]))[:6], True)
+        result = find_capability_evidence(request, search=_library_search, **extra)
+        _expansion_trace[:] = list(getattr(result[1], "stages", []) or [])
+        stage_timing.note("expansion", getattr(result[1], "support", "") or getattr(result[1], "verdict", ""))
+        return result
+
     if _att_items:
         # The user supplied the subject themselves, so nothing is refused: the use case is built from
         # their material. Library documents are used only when the gate finds them relevant to it
@@ -1475,6 +1510,7 @@ def _process_conversation_turn_unlocked(
                 _scope_ask, evidence_pkg.items, context=attachment_digest(attachments),
             )
             print(f"[conversation_turn] scope gate (with attachments): {_scope.verdict} | {_scope.reasoning}")
+            stage_timing.note("scope_gate", _scope.verdict)
             # Only content that directly covers the material is kept. "Adjacent" library text is dropped here:
             # beside the user's own subject it gets pasted in with its original wording and misapplied.
             if _scope.verdict == "COVERED":
@@ -1498,10 +1534,7 @@ def _process_conversation_turn_unlocked(
             _cap_pkg, _cap_match = find_capability_evidence(
                 f"The user shared this material: {attachment_digest(attachments, limit=700)}\n"
                 f"The user asked: {_cap_ask}",
-                search=lambda q: retrieve_evidence(
-                    query=q, filters=None, top_k=30, top_n=5, plan=None, retrieval_mode="SEMANTIC",
-                    completeness_required=False, embedder_fn=embedder_fn, reranker=reranker,
-                ),
+                search=_library_search,
             )
             print(f"[conversation_turn] capability search (with material): {_cap_match.verdict} {_cap_match.relevant_doc_ids} | {_cap_match.reasoning}")
             if _cap_pkg is not None:
@@ -1535,21 +1568,45 @@ def _process_conversation_turn_unlocked(
             (_plan_deliverable and not _evidence_vetted)
             # (smart retrieval: every search is judged, by this one check; a complete list is left whole)
             or (not _plan_deliverable and ((_need is not None and not completeness_required)
-                                           or needs_scope_check(plan, retrieval_mode, knowledge_type, user_query)))
+                                           or _composes_a_use_case(plan, retrieval_mode, knowledge_type, user_query, _need)))
         )
     ):
         _stage("checking", "Checking the library covers this topic")
         _gate_always_ran = bool(_plan_deliverable and not _evidence_vetted) or (
-            not _plan_deliverable and needs_scope_check(plan, retrieval_mode, knowledge_type, user_query))
+            not _plan_deliverable and _composes_a_use_case(plan, retrieval_mode, knowledge_type, user_query, _need))
         _scope = check_scope(resolved_query.standalone_query, evidence_pkg.items)
         print(f"[conversation_turn] scope gate: {_scope.verdict} | {_scope.reasoning}")
-        if _plan_deliverable and (_scope.out_of_scope or _scope.verdict == "ADJACENT"):
-            # Nothing in the library covers it directly. A deck, email or document is shared with customers, so it is
-            # built only from a topic the library covers, or from ideas the user has already seen and kept
-            # ("make a deck on this" after the ideas). A deck of stretched or invented content is worse than no deck.
-            _scope_refusal = scope_out_of_scope_response(
-                resolved_query.standalone_query, _scope, message=cfg.DELIVERABLE_OUT_OF_SCOPE_MESSAGE,
-            )
+        stage_timing.note("scope_gate", _scope.verdict)
+        if _plan_deliverable and (_scope.out_of_scope or _scope.verdict == "ADJACENT"):       # (the gate's first reading: expand before refusing)
+            # Nothing in the library covers it directly. A deck, email or document is shared with customers, so it is built only from a topic
+            # the library covers, from ideas the user has already seen and kept ("make a deck on this" after the ideas), or, now, from
+            # related capabilities that the expanded evidence SUPPORTS: then it is built as a PROPOSAL and marked as one. When the evidence is
+            # insufficient even after expanding, there is no deck: a deck of stretched or invented content is worse than none.
+            _deliv_pkg, _deliv_match = None, None
+            if cfg.EXPANSION_FOR_DELIVERABLES and cfg.CAPABILITY_IDEAS:
+                _deliv_pkg, _deliv_match = _expand(
+                    resolved_query.standalone_query,
+                    seed_package=keep_relevant(evidence_pkg, _scope) if _scope.verdict == "ADJACENT" else None,
+                )
+                print(f"[conversation_turn] capability search (deliverable): {_deliv_match.support} {_deliv_match.relevant_doc_ids} | {_deliv_match.reasoning}")
+            if _deliv_pkg is not None:
+                evidence_pkg, _ideas_mode, _proposal_basis = _deliv_pkg, True, True
+                _gen_query = ideas_query(resolved_query.standalone_query, _deliv_pkg, _deliv_match)
+                _ideas_related = related_cases(_deliv_match, _deliv_pkg)
+            else:
+                _scope_refusal = scope_out_of_scope_response(
+                    resolved_query.standalone_query, _scope, message=cfg.DELIVERABLE_OUT_OF_SCOPE_MESSAGE,
+                )
+        elif (cfg.SCOPE_GATE_ADVISORY and not _plan_deliverable and not _gate_always_ran and _scope.verdict in ("ADJACENT", "NONE")):
+            # An ordinary question (not a request to compose a use case, and not a deliverable) that the gate only saw because smart retrieval judges every
+            # search. The gate advises; it does not decide. The documents it names are kept (ADJACENT), and the question is answered from what was retrieved,
+            # the writer saying what the library does not hold. It is refused only when relevance selection ALSO found nothing usable: sending it into the
+            # use-case 'ideas' path, or refusing it as "outside the use-case library", threw away questions that were half answerable.
+            _selection = getattr(evidence_pkg, "selection", None) or {}
+            _nothing_usable = bool(_selection.get("insufficient"))
+            stage_timing.note("scope_gate_advisory", {"verdict": _scope.verdict, "nothing_usable": _nothing_usable})
+            if _nothing_usable:
+                _scope_refusal = scope_out_of_scope_response(resolved_query.standalone_query, _scope, message=cfg.LOOKUP_NOT_FOUND_MESSAGE)
         elif _scope.out_of_scope:
             # No use case for this topic. Econz may still have a CAPABILITY that does the same job elsewhere:
             # look for those and offer them as clearly labelled ideas. Decline only when none genuinely fits.
@@ -1564,13 +1621,7 @@ def _process_conversation_turn_unlocked(
                     if (not _own_words or len(_own_words) > 400 or _own_words == resolved_query.standalone_query)
                     else f"{_own_words} (rewritten: {resolved_query.standalone_query})"
                 )
-                _ideas_pkg, _capabilities = find_capability_evidence(
-                    _cap_request,
-                    search=lambda q: retrieve_evidence(
-                        query=q, filters=None, top_k=30, top_n=5, plan=None, retrieval_mode="SEMANTIC",
-                        completeness_required=False, embedder_fn=embedder_fn, reranker=reranker,
-                    ),
-                )
+                _ideas_pkg, _capabilities = _expand(_cap_request)
                 print(
                     f"[conversation_turn] capability search: {_capabilities.verdict} "
                     f"{_capabilities.relevant_doc_ids} | {_capabilities.reasoning}"
@@ -1591,14 +1642,30 @@ def _process_conversation_turn_unlocked(
             # (a list of use cases) keeps its full evidence: trimmed to two or three chunks, the writer pads the list and the
             # answer is then refused as composed.
             _a_list_of_use_cases = detect_use_case_enumeration(user_query) or detect_use_case_enumeration(resolved_query.standalone_query)
-            if _need is None or _gate_always_ran or not _a_list_of_use_cases:
+            _gate_advises = bool(cfg.SCOPE_GATE_ADVISORY and not _plan_deliverable and not _gate_always_ran)     # (see SCOPE_GATE_ADVISORY)
+            if _gate_advises:
+                # relevance selection (a semantic ranker over the whole pool, with part and entity coverage) already chose this evidence: a second, language-model
+                # filter on top of it dropped good chunks (the IT technical overview and use case, both labelled supporting, were cut in favour of other documents)
+                stage_timing.note("scope_gate_trim", "skipped")
+            elif _need is None or _gate_always_ran or not _a_list_of_use_cases:
                 evidence_pkg = keep_relevant(evidence_pkg, _scope)
             _judged_covered = _need is not None
         elif _scope.verdict == "ADJACENT":
-            # no document covers the topic directly, but some hold a capability that fits: ideas, not a use case
-            evidence_pkg, _ideas_mode = keep_relevant(evidence_pkg, _scope), True
-            if _plan_deliverable:
-                _proposal_basis = True          # a deck or document built on related capabilities is a proposal
+            # no document covers the topic directly, but some hold a capability that fits: ideas, not a use case. The related documents are
+            # kept, and the evidence is expanded around them (the parts of the request they leave uncovered, documents the first search did
+            # not return); if the expansion confirms nothing, the related documents the gate named stand as they did before.
+            _related_pkg = keep_relevant(evidence_pkg, _scope)
+            _adj_pkg = None
+            if cfg.EXPANSION_FOR_ADJACENT and cfg.CAPABILITY_IDEAS:
+                _adj_pkg, _adj_match = _expand(resolved_query.standalone_query, seed_package=_related_pkg)
+                print(f"[conversation_turn] capability search (adjacent): {_adj_match.support} {_adj_match.relevant_doc_ids} | {_adj_match.reasoning}")
+            if _adj_pkg is not None:
+                evidence_pkg = _adj_pkg
+                _gen_query = ideas_query(resolved_query.standalone_query, _adj_pkg, _adj_match)
+                _ideas_related = related_cases(_adj_match, _adj_pkg)
+            else:
+                evidence_pkg = _related_pkg
+            _ideas_mode = True
 
     # ── Context Layer: always runs, feeds both plain-answer and deliverable paths ──
     built_ctx =ContextBuilder.build(evidence_pkg, industry=retrieval_filters.get("industry", ""))
@@ -1941,15 +2008,24 @@ def _process_conversation_turn_unlocked(
     # would show something that is not in the library as if it were, so it is not shown. (Deliverables, reworks and the user's own
     # attached material are handled elsewhere.)
     def _composed(g) -> bool:
-        return bool(not _ideas_mode and _scope_refusal is None and not deliverables and not _att_items
-                    and not g.error and not g.out_of_scope and g.sections
-                    and getattr(g, "generated", None) is None and is_generated_use_case(g))
+        flagged = bool(not _ideas_mode and _scope_refusal is None and not deliverables and not _att_items
+                       and not g.error and not g.out_of_scope and g.sections
+                       and getattr(g, "generated", None) is None and is_generated_use_case(g))
+        if (flagged and not cfg.COMPOSED_GATE_FOR_LOOKUPS and getattr(g, "intent", "") not in _GENERATED_INTENTS
+                and not _composes_a_use_case(plan, retrieval_mode, knowledge_type, user_query, _need)       # (a request to compose a use case keeps its gate)
+                and any(getattr(c.level, "value", c.level) != "UNSUPPORTED" for s in (g.sections or []) for c in s.claims)):
+            # An ordinary answer keeps what survived claim-by-claim verification (it is labelled as reasoning where it goes beyond the documents)
+            # instead of being refused as a "composed use case" because the average support of what is left is low.
+            stage_timing.note("composed_gate", "kept (weak support, claims verified one by one)")
+            return False
+        return flagged
 
     if _composed(grounded_resp) and _regenerate is not None and grounded_resp.intent not in _GENERATED_INTENTS:
         # Judged by how well the claims match the library text they cite, and one sample of the model can be a bad one (a good answer to
         # the welcome-card question was refused live once while the same question passed every time locally). Write it once more before
         # refusing. (A request that is composed by its very kind - a synthesis - would only be composed again, so it is not retried.)
         print(f"[conversation_turn] the answer looks composed (library_support={getattr(grounded_resp, 'library_support', None)}); writing it once more.")
+        stage_timing.note("composed_gate", "regenerated")
         try:
             _second = _regenerate()
         except Exception as _retry_exc:
@@ -1965,6 +2041,7 @@ def _process_conversation_turn_unlocked(
               f"library_support={getattr(grounded_resp, 'library_support', None)} (needs {cfg.LIBRARY_SUPPORT_MIN}) "
               f"claims={len(_levels)} derived={_levels.count('DERIVED')} cited_chunks={len(grounded_resp.chunk_ids_used or [])} "
               f"evidence_chunks={getattr(evidence_pkg, 'final_count', None)}")
+        stage_timing.note("composed_gate", "refused")
         grounded_resp = scope_out_of_scope_response(
             resolved_query.standalone_query, ScopeVerdict("NONE", reasoning="The answer would have composed a use case that is not in the library."),
         )
@@ -1981,17 +2058,32 @@ def _process_conversation_turn_unlocked(
                 resolved_query.standalone_query, ScopeVerdict("NONE", reasoning="No capability genuinely fits."),
             )
 
+    # What kind of support the answer rests on: direct (a library document addresses it), synthesis (related capabilities that retrieved evidence
+    # supports, combined, and said to be) or insufficient (nothing supports an answer, even after expanding).
+    if grounded_resp is not None and not getattr(grounded_resp, "evidence_basis", ""):
+        if grounded_resp.out_of_scope:
+            _basis = "insufficient"
+        elif _ideas_mode or getattr(grounded_resp, "intent", "") == IDEAS_INTENT:
+            _basis = "synthesis"
+        else:
+            _basis = "direct" if (grounded_resp.sections and grounded_resp.chunk_ids_used) else ""
+        grounded_resp = grounded_resp.model_copy(update={"evidence_basis": _basis,
+                                                         "expansion": list(_expansion_trace) if _basis in ("synthesis", "insufficient") else []})
+
     # A follow-up that finds out what the user is after. The writer normally supplies one from the answer itself; when it wrote nothing
     # or only "Would you like to know more?", one short discovery question is asked instead, a different one each time.
     _asked_dim = ""
     try:
         from src.conversation import discovery as _discovery
-        if (_discovery.eligible(grounded_resp, source=getattr(_understanding, "source", ""), has_deliverables=bool(deliverables),
-                                has_attachments=bool(_att_items))
+        # (the natural style does not add a scripted question after an answer: the writer's own follow-up, when it gave one, is the only one)
+        if (cfg.ANSWER_DISCOVERY_QUESTION
+                and _discovery.eligible(grounded_resp, source=getattr(_understanding, "source", ""), has_deliverables=bool(deliverables),
+                                        has_attachments=bool(_att_items))
                 and not (getattr(grounded_resp, "follow_up", "") or "").strip()):
             _asked_dim, _question = _discovery.next_question(state, grounded_resp)
             if _question:
                 grounded_resp = grounded_resp.model_copy(update={"follow_up": _question})
+                stage_timing.note("discovery_question", _asked_dim)
     except Exception as _disc_exc:                     # a follow-up is a convenience: it never stops an answer
         _asked_dim = ""
         print(f"[conversation_turn] discovery follow-up skipped ({type(_disc_exc).__name__}: {_disc_exc})")

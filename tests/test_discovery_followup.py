@@ -118,7 +118,7 @@ def _run(store, message, answer, conv="conv-discovery"):
         return process_conversation_turn(message, conv, store=store)
 
 
-def test_a_filler_in_the_answer_becomes_a_discovery_question_and_the_next_turn_asks_something_new():
+def test_a_filler_in_the_answer_becomes_a_discovery_question_and_the_next_turn_asks_something_new(legacy_style):
     store = InMemoryConversationStore()
     first = _run(store, ASK, _answer(follow_up=""))
     assert "what is your customer trying to achieve" in first.grounded_response.follow_up.lower()
@@ -153,12 +153,12 @@ def test_the_memory_text_carries_it_too(monkeypatch):
 
 # ── the writer is told how ────────────────────────────────────────────────────
 
-def test_the_prompt_forbids_repeating_a_question():
+def test_the_prompt_forbids_repeating_a_question(legacy_style):
     pkg = _package([_item("FIN-1", "FIN-001", "Real-time fraud detection")])
     system, _, _ = build_prompt(ASK, pkg, IntentType.FACTUAL_LOOKUP)
     assert 'never repeat or rephrase a question you already asked (lines beginning "Assistant asked:"' in system
 
-def test_the_prompt_asks_for_a_consultant_style_question_and_bans_the_filler():
+def test_the_prompt_asks_for_a_consultant_style_question_and_bans_the_filler(legacy_style):
     pkg = _package([_item("FIN-1", "FIN-001", "Real-time fraud detection")])
     system, _, _ = build_prompt(ASK, pkg, IntentType.FACTUAL_LOOKUP)
     assert "the way a good consultant would" in system and "how they handle it today" in system

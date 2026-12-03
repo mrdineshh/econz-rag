@@ -561,6 +561,43 @@ def _draft_claim_texts(draft) -> List[str]:
     return [c.text for s in draft.sections for c in s.claims]
 
 
+def _backing_of(draft, evidence_package):
+    """(blocked claims, mean support, measured by meaning) of a draft, verified against the evidence it cites (src/generation/claim_verifier.py)."""
+    from src.generation import claim_verifier
+    ids = {i.chunk_id for i in evidence_package.items}
+    claims = [(c.text, [x for x in (c.chunk_ids or []) if x in ids],
+               "inference" if getattr(c.level, "value", c.level) == "DERIVED" else "stated")
+              for s in draft.sections for c in s.claims if claimed_as_statement(c.text)]
+    # (by the numbers only: this compares a draft with its rewrite, and the answer that is kept is judged once, by the validator; a judge call for each of the two
+    # drafts cost two model calls per answer)
+    return claim_verifier.summarize(claim_verifier.verify_claims(claims, evidence_package.items, use_judge=False))
+
+
+def claimed_as_statement(text: str) -> bool:
+    from src.generation import claim_verifier
+    return claim_verifier.is_statement(text)
+
+
+def _is_not_worse_backed(first, rewrite, evidence_package) -> bool:
+    """
+    A rewrite is taken only if rewording did not cost the answer its backing: no more blocked claims than the first answer, and about the same
+    support. (It used to be taken whenever it copied less, whether or not it kept the facts: a rewrite that dropped a fact or invented one passed.)
+    """
+    try:
+        blocked1, support1, meaning1 = _backing_of(first, evidence_package)
+        blocked2, support2, meaning2 = _backing_of(rewrite, evidence_package)
+    except Exception as exc:  # noqa: BLE001 — if the comparison fails, the first answer stands
+        print(f"[grounded_generation_pipeline] could not compare the rewrite with the first answer ({type(exc).__name__}); keeping the first.")
+        return False
+    keep = blocked2 <= blocked1
+    if meaning1 and meaning2:            # (support by wording is not compared: it rates a faithful rewording below a copy)
+        keep = keep and support2 >= support1 - cfg.COPY_REWRITE_SUPPORT_TOLERANCE
+    from src.utils import stage_timing
+    stage_timing.note("copy_guard", "rewrite taken" if keep else "rewrite rejected")
+    print(f"[grounded_generation_pipeline] rewrite {'taken' if keep else 'rejected'}: blocked {blocked1}->{blocked2}, support {support1:.2f}->{support2:.2f}")
+    return keep
+
+
 def _rewrite_if_copied(draft, latency_ms, system_prompt, user_prompt, model_name, evidence_package):
     """Return (draft, latency): the original, or a rewritten draft if that copies less."""
     from src.generation.copy_guard import copy_ratio, find_copied_claims, rewrite_instruction
@@ -586,7 +623,7 @@ def _rewrite_if_copied(draft, latency_ms, system_prompt, user_prompt, model_name
         return draft, latency_ms
 
     after = copy_ratio(_draft_claim_texts(draft2), evidence_texts, min_run)
-    if draft2.sections and after < before:
+    if draft2.sections and after < before and _is_not_worse_backed(draft, draft2, evidence_package):
         return draft2, latency_ms + latency2
     return draft, latency_ms + latency2
 
@@ -987,9 +1024,18 @@ def generate_grounded_response(
     # ── Step 4b: copy guard ────────────────────────────────────────────────────
     # If the answer mostly reproduces the source text, ask the model ONCE to rewrite it. This costs
     # an extra call only when copying is detected (the style rules in the prompt make that rare).
-    draft, latency_ms = _rewrite_if_copied(
-        draft, latency_ms, system_prompt, user_prompt, model_name, evidence_package,
-    )
+    # (The natural style leaves a LIST of existing use cases, and ideas built from capabilities, as written: their lines are the library's own approved
+    # wording, names and figures are protected anyway, and the rewrite cost a second full generation plus two more verification calls per answer, which put
+    # these two answer kinds over the release gate's call and token budget. Prose answers keep the guard. COPY_GUARD_FOR_LISTS=true restores it everywhere.)
+    from src.utils import stage_timing
+    _skip_copy_guard = (cfg.ANSWER_STYLE == "natural" and not cfg.COPY_GUARD_FOR_LISTS
+                        and (intent_result.intent == IntentType.USE_CASE_DISCOVERY or answer_mode == "ideas"))
+    if _skip_copy_guard:
+        stage_timing.note("copy_guard", "skipped (list or ideas)")
+    else:
+        draft, latency_ms = _rewrite_if_copied(
+            draft, latency_ms, system_prompt, user_prompt, model_name, evidence_package,
+        )
 
     # ── Step 5: Validate response ──────────────────────────────────────────────
     validated_sections, validation_result = validate_response(
@@ -1016,37 +1062,53 @@ def generate_grounded_response(
     from src.generation.library_support import answer_support
     _library_support = answer_support(validated_sections, getattr(evidence_package, "items", []))
 
-    from src.generation.claim_labels import label_unlabelled_claims
     _is_list = intent_result.intent == IntentType.USE_CASE_DISCOVERY
     _shaped = answer_plan is not None and not answer_plan.keep_template and answer_mode not in ("refine", "ideas")
-    if not _is_list and not _shaped:        # a list is name + one plain line; a shaped answer has its own layout: no Challenge / Solution / Outcome labels
-        label_unlabelled_claims(validated_sections)     # one consistent Challenge / Solution / Outcome layout
-    else:
-        for _section in validated_sections:
-            for _claim in _section.claims:
-                _claim.text = tighten_one_liner(_claim.text)
+    from src.config import cfg as _style
+    _natural = _style.ANSWER_STYLE != "legacy"
 
-    # The Solution says what the customer's people get, not which tools do what. Runs on every answer: a question about one use case
-    # is classed as a list but is written in the full Challenge / Solution / Outcome layout. (Only tool names count in a one-line list.)
-    from src.generation.plain_language import plain_language_pass
-    plain_language_pass(validated_sections, query, technical=(answer_plan.technical if answer_plan is not None else None))
-
-    # Short answers: drop repeated and surplus lines (a complete list and a rework keep their own length). The cited
-    # chunks and the counts then describe what is actually shown.
-    if concise and not _is_list and answer_mode != "refine":
-        from src.generation.tighten import tighten_sections
-        _removed = tighten_sections(validated_sections, other_limit=(answer_plan.max_claims if _shaped and answer_plan.max_claims else None))
+    if _natural:
+        # The natural style keeps what the writer wrote: no relabelling into Challenge / Solution / Outcome, no rewrite for a non-technical reader
+        # (technical terms stay), no cap on sentences or sections. Repetition is the one thing removed, and only repetition: see dedupe_sections.
+        from src.generation.tighten import dedupe_sections
+        _removed = dedupe_sections(validated_sections)
+        from src.utils import stage_timing as _timing
+        _timing.note("claims", {**{k.lower(): v for k, v in validation_result.audit_summary.items() if k != "total"}, "merged_repeats": _removed})
         if _removed:
-            print(f"[grounded_generation_pipeline] {_removed} repeated or surplus line(s) removed")
+            print(f"[grounded_generation_pipeline] {_removed} repeated statement(s) merged (nothing they cited or named is lost)")
             chunk_ids_used, evidence_summary = _assemble_metadata(validated_sections, included_chunk_ids)
+    else:
+        from src.generation.claim_labels import label_unlabelled_claims
+        if not _is_list and not _shaped:        # a list is name + one plain line; a shaped answer has its own layout: no Challenge / Solution / Outcome labels
+            label_unlabelled_claims(validated_sections)     # one consistent Challenge / Solution / Outcome layout
+        else:
+            for _section in validated_sections:
+                for _claim in _section.claims:
+                    _claim.text = tighten_one_liner(_claim.text)
 
-    # Lists, ideas and "suggest use cases" always end with a question that finds out what the user needs.
+        # The Solution says what the customer's people get, not which tools do what. Runs on every answer: a question about one use case
+        # is classed as a list but is written in the full Challenge / Solution / Outcome layout. (Only tool names count in a one-line list.)
+        from src.generation.plain_language import plain_language_pass
+        plain_language_pass(validated_sections, query, technical=(answer_plan.technical if answer_plan is not None else None))
+
+        # Short answers: drop repeated and surplus lines (a complete list and a rework keep their own length). The cited
+        # chunks and the counts then describe what is actually shown.
+        if concise and not _is_list and answer_mode != "refine":
+            from src.generation.tighten import tighten_sections
+            _removed = tighten_sections(validated_sections, other_limit=(answer_plan.max_claims if _shaped and answer_plan.max_claims else None))
+            if _removed:
+                print(f"[grounded_generation_pipeline] {_removed} repeated or surplus line(s) removed")
+                chunk_ids_used, evidence_summary = _assemble_metadata(validated_sections, included_chunk_ids)
+
+    # A follow-up is offered when it would help. The legacy style always ended a list, ideas or a synthesis with a discovery question; the natural
+    # style does that for ideas and for a list of use cases (an open request that the answer cannot yet fit to the person's goal; the release gate holds
+    # that), and for nothing else.
     _follow_up = clean_follow_up(getattr(draft, "follow_up", ""))
     if answer_plan is not None and not answer_plan.follow_up:
         _follow_up = ""
-    if not _follow_up and validated_sections and (
-        _is_list or answer_mode == "ideas" or intent_result.intent == IntentType.CROSS_DOMAIN_SYNTHESIS
-    ):
+    _always_ask = (answer_mode == "ideas" or _is_list) if _natural else (
+        _is_list or answer_mode == "ideas" or intent_result.intent == IntentType.CROSS_DOMAIN_SYNTHESIS)
+    if not _follow_up and validated_sections and _always_ask:
         _follow_up = specific_follow_up([s.label for s in validated_sections])
 
     _not_covered = [" ".join(str(x).split())[:200] for x in (getattr(draft, "not_covered", None) or []) if str(x).strip()][:6]
@@ -1054,7 +1116,7 @@ def generate_grounded_response(
         query=query,
         intent=intent_result.intent.value,
         sections=validated_sections,
-        not_covered=_not_covered if answer_plan is not None else [],
+        not_covered=_not_covered if (answer_plan is not None or answer_mode == "ideas") else [],
         answer_type=answer_plan.key if answer_plan is not None else "",
         flagged_claims=validation_result.flagged_claims,
         is_grounded=validation_result.is_valid,

@@ -195,8 +195,39 @@ def word_count(text: str) -> int:
     return len(re.findall(r"\S+", text or ""))
 
 
+def _natural_refinement_constraint(kind: str, previous_words: int, strict: bool = False) -> str:
+    """The same requests without the fixed layout: what the person asked for (shorter, simpler, longer, a pick) and nothing else imposed."""
+    if kind == "shorter":
+        target = max(25, int(previous_words * (0.25 if strict else 0.4)))
+        return (
+            f"Constraint: make it clearly SHORTER. Use at most {target} words in total (the previous answer had about {previous_words}). Keep the "
+            "most important points, with the names, figures and technical terms that matter, and drop examples, lists of tools and qualifiers."
+        )
+    if kind == "analysis":
+        return (
+            "Constraint: ANSWER THE QUESTION DIRECTLY, in prose (one section, style \"paragraph\"). Open with your pick in one sentence, then give the "
+            "reasons for it and how the others compare, in as much detail as the evidence supports. Base every point on what the evidence says about each "
+            "item (effort, data needed, complexity, results). Where the evidence does not say, say so rather than guess. Do not list every item again."
+        )
+    if kind == "simpler":
+        return ("Constraint: explain it in plain everyday language for someone non-technical. Short sentences; keep the key terms but explain each "
+                "in a few words, and leave out detail that is not needed to understand it.")
+    if kind == "longer":
+        return (
+            "Constraint: ELABORATE properly: roughly 2 to 3 times the previous length. Use ALL of the evidence provided (it now includes additional related "
+            "sources) and give every concrete detail it states: what it is, the problem it addresses, how it works (the components and services, in order), "
+            "what it needs and what it delivers. Facts stated in the evidence are level FACT. Reasoned explanation that builds on the evidence (how the "
+            "pieces fit, what to consider, an example) is level DERIVED and must cite the chunk it builds on. Never invent customers, figures or "
+            "capabilities the evidence does not support."
+        )
+    return ""
+
+
 def refinement_constraint(kind: str, previous_words: int, strict: bool = False) -> str:
     """A concrete instruction the model can follow and the pipeline can check."""
+    from src.config import cfg
+    if cfg.ANSWER_STYLE != "legacy":
+        return _natural_refinement_constraint(kind, previous_words, strict)
     if kind == "shorter":
         target = max(25, int(previous_words * (0.25 if strict else 0.4)))
         per_bullet = 12 if strict else 15

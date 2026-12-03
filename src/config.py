@@ -41,6 +41,52 @@ def _str(key: str, default: str) -> str:
     return os.environ.get(key, default)
 
 
+# ── the pipeline profile: one switch for every setting the redesign added ───────────────────────────────────────────────────────────
+# RAG_PROFILE=legacy restores the behaviour from before the redesign in one step (the earlier answer layout and sales voice, the plain-language
+# rewrite, the earlier context packing, no diversity, the earlier claim validator, no capability expansion, no transient-error retries, and the
+# keyword-and-rules retrieval). RAG_PROFILE=v2 turns the whole redesigned pipeline on, smart retrieval included. Unset, every setting keeps its
+# own default. A setting that is set by name always wins over the profile, so one part can be rolled back (or forward) alone.
+def _profile() -> str:
+    value = os.environ.get("RAG_PROFILE", "").strip().lower()
+    return value if value in ("legacy", "v2") else ""
+
+
+def _explicit(key: str) -> bool:
+    return os.environ.get(key, "").strip() != ""
+
+
+def _pick(key: str, default, legacy=None, v2=None):
+    """The profile's value for `key` when it is not set by name: (explicit?, value)."""
+    if _explicit(key):
+        return True, None
+    profile = _profile()
+    if profile == "legacy" and legacy is not None:
+        return False, legacy
+    if profile == "v2" and v2 is not None:
+        return False, v2
+    return False, default
+
+
+def _pbool(key: str, default: bool, legacy=None, v2=None) -> bool:
+    explicit, value = _pick(key, default, legacy, v2)
+    return _bool(key, default) if explicit else bool(value)
+
+
+def _pint(key: str, default: int, legacy=None, v2=None) -> int:
+    explicit, value = _pick(key, default, legacy, v2)
+    return _int(key, default) if explicit else int(value)
+
+
+def _pfloat(key: str, default: float, legacy=None, v2=None) -> float:
+    explicit, value = _pick(key, default, legacy, v2)
+    return _float(key, default) if explicit else float(value)
+
+
+def _pstr(key: str, default: str, legacy=None, v2=None) -> str:
+    explicit, value = _pick(key, default, legacy, v2)
+    return _str(key, default) if explicit else str(value)
+
+
 class _Config:
     """
     All pipeline tunables in one place.
@@ -71,7 +117,7 @@ class _Config:
     # Smart retrieval (off by default): one model call reads what the person needs before the library is searched.
     @property
     def SMART_RETRIEVAL(self) -> bool:
-        return _bool("SMART_RETRIEVAL", False)
+        return _pbool("SMART_RETRIEVAL", False, legacy=False, v2=True)
 
     # ── Query understanding and retrieval planning: every tunable of those steps, so none is fixed in code ─────────────────────────────
     # Spelling help for library names (src/conversation/query_vocab.py)
@@ -233,6 +279,55 @@ class _Config:
 
     # Keeping an answer short (src/generation/tighten.py, and the instruction given to the writer)
     @property
+    def ANSWER_STYLE(self) -> str:
+        """natural: the answer is written to fit what was asked (a fact, an explanation, a comparison, a summary, a list, a recommendation, a
+        technical walk-through), as prose or bullets as fits, in the library's own terminology, with no fixed Challenge / Solution / Outcome layout,
+        no sentence or section limits, no sales voice and no removal of technical terms. legacy: the earlier fixed layout and sales voice, the
+        plain-language rewrite and the trimming limits (kept so the two can be compared and the change rolled back). A deliverable the person
+        asks for (a deck, an email, a one-pager) has its own schema either way."""
+        return "legacy" if _pstr("ANSWER_STYLE", "natural", legacy="legacy").strip().lower() == "legacy" else "natural"
+
+    @property
+    def RAG_PROFILE(self) -> str:
+        """legacy | v2 | "" (see the note above the helpers). The one variable that rolls the whole redesign back, or forward."""
+        return _profile()
+
+    @property
+    def CLAIM_VERIFY_MODE(self) -> str:
+        """full: every claim, FACT or DERIVED, is verified against all the chunks it cites (src/generation/claim_verifier.py). legacy: the earlier
+        validator: a FACT needs 40% of its words in a cited chunk, a DERIVED claim needs only a citation, and a guarantee, certification or metric phrase
+        is blocked even when the evidence states it."""
+        return "legacy" if _pstr("CLAIM_VERIFY_MODE", "full", legacy="legacy").strip().lower() == "legacy" else "full"
+
+    @property
+    def ANSWER_DISCOVERY_QUESTION(self) -> bool:
+        """After an answer the writer gave no follow-up for, add a scripted discovery question ("What is your customer trying to achieve?", "How does
+        your customer handle this today?", "Which team would use this first?"). Default: on for the legacy style, off for the natural one, where the
+        writer's own follow-up (only when a specific answer would help) is the only one."""
+        if _explicit("ANSWER_DISCOVERY_QUESTION"):
+            return _bool("ANSWER_DISCOVERY_QUESTION", False)
+        return self.ANSWER_STYLE == "legacy"
+
+    @property
+    def LIBRARY_SUPPORT_MIN_NATURAL(self) -> float:
+        """The 'composed, not found' floor for a NATURAL answer (LIBRARY_SUPPORT_MIN is the legacy one). Every claim of a natural answer is already
+        verified one by one (an unbacked claim is dropped, a figure or name the sources lack is blocked), so the answer-level average only has to catch an
+        answer that is mostly not from the library, not an explanation whose claims are each partly backed inferences."""
+        return min(1.0, max(0.0, _float("LIBRARY_SUPPORT_MIN_NATURAL", 0.25)))
+
+    @property
+    def ANSWER_INLINE_CITATIONS(self) -> bool:
+        """Show a numbered marker ([1], [2]) after each statement, numbered by the document it rests on (the sources are listed with the same numbers in
+        the response's provenance). Off: citations are kept on every statement and shown as the cited sources, with no marker in the text."""
+        return _bool("ANSWER_INLINE_CITATIONS", False)
+
+    @property
+    def ANSWER_DUPLICATE_SHARE(self) -> float:
+        """A statement is a repeat (and is merged into the earlier one, keeping its citations) only when at most this much of it is NEW words (1 minus
+        this share), it adds no figure or name, and the earlier statement says it. Used by the natural style; the legacy trimming has its own rule."""
+        return min(1.0, max(0.5, _float("ANSWER_DUPLICATE_SHARE", 0.85)))
+
+    @property
     def ANSWER_MAX_SECTIONS(self) -> int:
         return max(1, _int("ANSWER_MAX_SECTIONS", 3))
 
@@ -375,10 +470,342 @@ class _Config:
         """Where Vertex AI generation runs. The Gemini 3.x models answer from "global", not from us-central1."""
         return _str("VERTEX_LOCATION", "global")
 
+    # ── retrieval, relevance and context calibration ─────────────────────────────────────────────────────────────
+    # These numbers belong to THIS library, embedding model and ranker, and were measured, not guessed: scripts/benchmark_retrieval.py runs the
+    # gold sets (eval/retrieval_gold.json, eval/retrieval_multidoc_gold.json) through the real retrieval and context steps for any number of
+    # configurations ("--config name:SETTING=value"), reporting recall, evidence spread, what the context step loses, and latency. Measure again
+    # after changing the library, the embedding model or the ranker (and rebuild the multi-document set with scripts/build_multidoc_gold.py).
+    # (search depth, chunks kept) by retrieval mode: how many candidates each search returns and how many chunks reach the answer. The depth is the
+    # pool the ranker and the relevance selection choose FROM; the second number is what the answer is written from and is the figure a deeper pool
+    # must not raise. Override one mode with TOP_K_<MODE> / TOP_N_<MODE>.
+    _MODE_LIMITS = {
+        "FILTERED_LIST": (300, 200),     # a high depth so the scroll catches every document (the scroll ignores top_n)
+        "COMPARISON": (50, 20),          # a wider pool across several industries
+        "SYNTHESIS": (40, 15),           # moderately wide, for cross-domain candidates
+        "SEMANTIC": (30, 10),
+        "BROAD_DISCOVERY": (20, 8),
+    }
+
+    @property
+    def SCOPE_GATE_ADVISORY(self) -> bool:
+        """With smart retrieval, the scope check runs on EVERY search, not only on requests to compose a use case. For an ordinary question (a lookup, an
+        explanation, a comparison, a synthesis of several documents) its verdict must not decide what is answered: ADJACENT used to send the question into
+        the use-case 'ideas' path (a Goal / Capability / Idea layout, up to 10 model calls) and NONE refused it, although half of the question was
+        answerable. Advisory: no verdict trims the evidence (relevance selection, a semantic ranker with part and entity coverage, already chose it; trimming
+        it again to the documents the check named dropped supporting chunks); NONE refuses only when relevance selection also found nothing usable;
+        otherwise the writer answers from what was retrieved and says what the library does not hold. False restores the earlier behaviour."""
+        return _pbool("SCOPE_GATE_ADVISORY", True, legacy=False, v2=True)
+
+    @property
+    def SCOPE_GATE_EXPLICIT_COMPOSITION(self) -> bool:
+        """With SCOPE_GATE_ADVISORY, count only an explicit ask to create / design a use case (or a named target domain) as a request to COMPOSE one. Off (default):
+        the earlier rule decides (a SYNTHESIS retrieval mode, a synthesis knowledge type, a target domain, "create a use case"). Measured by the release gate: the
+        explicit-only reading answered need statements ("a hotel chain wants AI to set room prices") as plain library lookups instead of labelled ideas, so it is
+        not the default. It would also stop "how does the proposed solution work" being read as a composition request; that needs the need reader to say which
+        kind of request it is, not a keyword rule either way."""
+        return _bool("SCOPE_GATE_EXPLICIT_COMPOSITION", False)
+
+    @property
+    def COPY_GUARD_FOR_LISTS(self) -> bool:
+        """Whether the copy guard (one rewrite when an answer repeats the source word for word) also runs on a LIST of existing use cases and on ideas built from
+        capabilities. Off (default) in the natural style: their lines are the library's own approved wording, names and figures are protected anyway, and the rewrite
+        cost a second full generation plus two more verification calls (over the release gate's call and token budget). The legacy style always ran it."""
+        if _explicit("COPY_GUARD_FOR_LISTS"):
+            return _bool("COPY_GUARD_FOR_LISTS", False)
+        return self.ANSWER_STYLE == "legacy"
+
+    @property
+    def CLAIM_JUDGE_SCOPE(self) -> str:
+        """Which claims the small judge model reads: "uncertain" (default) those the numbers (exact facts, closeness in meaning to the cited text) did not already settle
+        as backed; "all" every claim of the answer (the earlier scope: one judge call per batch even for an answer of plain paraphrases, which put list answers over
+        the release gate's call and token budget). A claim close to its source cannot be blocked by the judge anyway: two signals must agree."""
+        return "all" if _str("CLAIM_JUDGE_SCOPE", "uncertain").strip().lower() == "all" else "uncertain"
+
+    @property
+    def COMPOSED_GATE_FOR_LOOKUPS(self) -> bool:
+        """Whether an ordinary answer whose claims are weakly backed is refused as a 'composed use case'. That gate was built to stop an invented use case.
+        In the natural style every claim is already verified one by one (an unbacked one is dropped, a figure or name the sources lack is blocked), and the
+        answer says when it reasons beyond the documents, so refusing the remainder threw away answers that were mostly right (a good answer about the
+        Cloud Healthcare API was refused in 1 run of 2). Default: on for the legacy style, off for the natural one."""
+        if _explicit("COMPOSED_GATE_FOR_LOOKUPS"):
+            return _bool("COMPOSED_GATE_FOR_LOOKUPS", True)
+        return self.ANSWER_STYLE == "legacy"
+
+    @property
+    def LOOKUP_NOT_FOUND_MESSAGE(self) -> str:
+        """Said when an ordinary question finds nothing relevant in the library (the use-case wording of SCOPE_GATE_OUT_OF_SCOPE_MESSAGE does not fit one)."""
+        return _str(
+            "LOOKUP_NOT_FOUND_MESSAGE",
+            "I couldn't find anything in the Econz library that answers this, so I would rather not guess. If it should be covered, "
+            "please contact the administrator to have it added or reviewed.",
+        )
+
+    def rag_flags(self) -> dict:
+        """The effective value of every setting the redesign added (after the profile and any variable set by name): for the logs and the reports."""
+        names = ("RAG_PROFILE", "SMART_RETRIEVAL", "ANSWER_STYLE", "ANSWER_DISCOVERY_QUESTION", "ANSWER_INLINE_CITATIONS", "CONTEXT_PACKING", "RELEVANCE_DIVERSITY",
+                 "ADAPTIVE_EXPANSION", "CLAIM_VERIFY_MODE", "CLAIM_VERIFY_SEMANTIC", "CLAIM_VERIFY_JUDGE", "EXPANSION_FOR_ADJACENT",
+                 "EXPANSION_FOR_DELIVERABLES", "EXPANSION_MAX_ROUNDS", "MODEL_RETRIES", "LIBRARY_SUPPORT_MIN", "LIBRARY_SUPPORT_MIN_NATURAL",
+                 "SCOPE_GATE_ADVISORY", "SCOPE_GATE_EXPLICIT_COMPOSITION", "COMPOSED_GATE_FOR_LOOKUPS", "CLAIM_JUDGE_SCOPE", "COPY_GUARD_FOR_LISTS")
+        return {name: getattr(self, name) for name in names}
+
+    def mode_limits(self, mode: str, fallback: tuple = (30, 10)) -> tuple:
+        """(top_k, top_n) for a retrieval mode, with any TOP_K_<MODE> / TOP_N_<MODE> override."""
+        top_k, top_n = self._MODE_LIMITS.get(mode, fallback)
+        return max(1, _int(f"TOP_K_{mode}", top_k)), max(1, _int(f"TOP_N_{mode}", top_n))
+
+    @property
+    def BM25_K1(self) -> float:
+        """BM25 term-frequency saturation of the keyword search."""
+        return _float("BM25_K1", 1.4)
+
+    @property
+    def BM25_B(self) -> float:
+        """BM25 length normalisation of the keyword search."""
+        return _float("BM25_B", 0.75)
+
+    @property
+    def BM25_WEIGHT_SECTION(self) -> int:
+        """How many times a chunk's section name counts in its keyword index (a match in a heading says more than one in the body)."""
+        return max(0, _int("BM25_WEIGHT_SECTION", 3))
+
+    @property
+    def BM25_WEIGHT_TITLE(self) -> int:
+        return max(0, _int("BM25_WEIGHT_TITLE", 2))
+
+    @property
+    def BM25_WEIGHT_TAGS(self) -> int:
+        return max(0, _int("BM25_WEIGHT_TAGS", 2))
+
+    @property
+    def RRF_K(self) -> int:
+        """Reciprocal Rank Fusion constant: higher flattens the difference between ranks, lower rewards the top ranks of each search."""
+        return max(1, _int("RRF_K", 60))
+
+    @property
+    def ADAPTIVE_EXPANSION(self) -> bool:
+        """Search again with more queries when what came back is thin (nothing relevant enough, a part of the question uncovered, or the best
+        chunk only weakly relevant). A clear question that finds good evidence is searched once. Off by default: on the gold sets it ran a second
+        retrieval for 17-25% of the questions (the most latency of any setting) and recovered no supporting chunk, because what the retrieval missed
+        was not reachable by more phrasings. It stays for a library whose questions are vaguer than these."""
+        return _bool("ADAPTIVE_EXPANSION", False)
+
+    @property
+    def ADAPTIVE_EXPAND_BELOW(self) -> float:
+        """The first pass is called thin when its best relevance is below this (0 to 1, on the relevance scorer's scale)."""
+        return _float("ADAPTIVE_EXPAND_BELOW", 0.5)
+
+    @property
+    def ADAPTIVE_MAX_EXTRA_QUERIES(self) -> int:
+        return max(1, _int("ADAPTIVE_MAX_EXTRA_QUERIES", 3))
+
+    @property
+    def RELEVANCE_DIVERSITY(self) -> float:
+        """0 = chunks are ordered by relevance alone. Above 0, a chunk that repeats what an already chosen chunk says (the same document, the
+        same section, nearly the same words) loses this share of its relevance, so supporting evidence from other documents is not crowded
+        out by several chunks of one. Never changes how many chunks are chosen. Measured on the gold sets (single-document 39, multi-document 36):
+        0.3 puts about 0.4-0.5 more documents in front of the writer for the same chunk count, with recall and MRR unchanged (0.865 vs 0.864) and
+        no change in latency beyond noise. 0 = relevance order alone."""
+        return max(0.0, _pfloat("RELEVANCE_DIVERSITY", 0.3, legacy=0.0))
+
+    @property
+    def RELEVANCE_DIVERSITY_SAME_DOCUMENT(self) -> float:
+        """How alike two chunks of the same document count as (0 to 1) when judging redundancy; the same section counts as 1."""
+        return min(1.0, max(0.0, _float("RELEVANCE_DIVERSITY_SAME_DOCUMENT", 0.5)))
+
+    @property
+    def CONTEXT_PACKING(self) -> str:
+        """adaptive: the context for deliverables is packed by relevance within the character budget, every relevant document gets a place first, and
+        no per-category cap or absolute score cut-off applies. legacy: the earlier per-category caps and score cut-offs. Measured (single-document 39,
+        multi-document 36): the legacy step lost 3.8% of the supporting chunks the retrieval had found (recall 0.910 -> 0.872); adaptive loses none
+        (0.910), and keeps about 0.8-1.1 more documents per answer at 12-15% more context characters."""
+        return _pstr("CONTEXT_PACKING", "adaptive", legacy="legacy").lower()
+
+    @property
+    def CONTEXT_PACK_CHARS(self) -> int:
+        """Character budget of the packed context (CONTEXT_MAX_CHARS is the older name and still counts)."""
+        return max(500, _int("CONTEXT_PACK_CHARS", _int("CONTEXT_MAX_CHARS", 8000)))
+
+    @property
+    def CONTEXT_RELATIVE_FLOOR(self) -> float:
+        """Adaptive packing drops a chunk only when its vector score is below this share of the best one's (and it was not chosen by relevance
+        selection). It replaces the absolute CONTEXT_MIN_SCORE, which has no meaning across queries."""
+        return min(1.0, max(0.0, _float("CONTEXT_RELATIVE_FLOOR", 0.6)))
+
+    @property
+    def CONTEXT_JACCARD_THRESHOLD(self) -> float:
+        """Two chunks of the same document that share this share of their words count as one text in the packed context."""
+        return min(1.0, max(0.1, _float("CONTEXT_JACCARD_THRESHOLD", 0.75)))
+
+    @property
+    def CONTEXT_MIN_FRAGMENT_CHARS(self) -> int:
+        """A relevant document whose chunk does not fit whole in what is left of the budget still gets its opening sentences, if at least this
+        many characters are left (0 = never cut a chunk)."""
+        return max(0, _int("CONTEXT_MIN_FRAGMENT_CHARS", 400))
+
+    @property
+    def CONTEXT_CROSS_DOCUMENT_DEDUPE(self) -> bool:
+        """Whether near-identical text in DIFFERENT documents is collapsed. Off: it is corroboration (the same capability in two industries'
+        documents) and both are kept; only repeats inside one document are collapsed."""
+        return _bool("CONTEXT_CROSS_DOCUMENT_DEDUPE", False)
+
+    # ── scope check and staged evidence expansion (scope_gate.py, capability_ideas.py) ─────────────────────────
+    @property
+    def SCOPE_GATE_MAX_DOCS(self) -> int:
+        """Documents the scope check reads (evidence can be spread over several)."""
+        return max(1, _int("SCOPE_GATE_MAX_DOCS", 12))
+
+    @property
+    def SCOPE_GATE_CHUNKS_PER_DOC(self) -> int:
+        return max(1, _int("SCOPE_GATE_CHUNKS_PER_DOC", 2))
+
+    @property
+    def SCOPE_GATE_SNIPPET_CHARS(self) -> int:
+        return max(80, _int("SCOPE_GATE_SNIPPET_CHARS", 500))
+
+    @property
+    def EXPANSION_MAX_ROUNDS(self) -> int:
+        """Rounds of evidence expansion for a request the first retrieval does not directly cover (1 = related capabilities only; 2 adds a
+        round that searches for what the first round found missing)."""
+        return max(1, _pint("EXPANSION_MAX_ROUNDS", 2, legacy=1))
+
+    @property
+    def EXPANSION_MAX_SEARCHES(self) -> int:
+        """Most library searches one request may spend on expansion, across all rounds."""
+        return max(1, _int("EXPANSION_MAX_SEARCHES", 12))
+
+    @property
+    def EXPANSION_PER_QUERY(self) -> int:
+        return max(1, _int("EXPANSION_PER_QUERY", 4))
+
+    @property
+    def EXPANSION_DEEP_PER_QUERY(self) -> int:
+        """Chunks taken per search in the second round (it looks for something specific, so it looks deeper)."""
+        return max(1, _int("EXPANSION_DEEP_PER_QUERY", 8))
+
+    @property
+    def EXPANSION_MAX_CANDIDATES(self) -> int:
+        """Documents the capability judge reads (seeds and both rounds together)."""
+        return max(4, _int("EXPANSION_MAX_CANDIDATES", 20))
+
+    @property
+    def EXPANSION_FOR_ADJACENT(self) -> bool:
+        """Also search for more evidence when the gate found only related documents (they are kept either way)."""
+        return _pbool("EXPANSION_FOR_ADJACENT", True, legacy=False)
+
+    @property
+    def EXPANSION_FOR_DELIVERABLES(self) -> bool:
+        """A deck, email or document on a topic the library covers only through related capabilities is built as a PROPOSAL (marked as one)
+        instead of refused. Off: such a request is refused as before."""
+        return _pbool("EXPANSION_FOR_DELIVERABLES", True, legacy=False)
+
+    @property
+    def CAPABILITY_LINK_MIN_SIMILARITY(self) -> float:
+        """Meaning-similarity between the part of the need a capability is said to serve and the need itself, below which the link is not
+        believed (it replaces the old rule that the reviewer copy three consecutive words of the need). Measured with gemini-embedding-001 on 3
+        needs: parts that serve the need 0.60-0.83; unrelated parts 0.48-0.58, except two that share a word with the need ("staffing of launch
+        crews" 0.61, "hospital cafeterias" 0.64). So this rejects what is clearly off the need; a part that is merely adjacent to it is the
+        reviewer's relation (side_need) and the check of the capability against its document, not similarity."""
+        return _float("CAPABILITY_LINK_MIN_SIMILARITY", 0.58)
+
+    @property
+    def CAPABILITY_LINK_MIN_OVERLAP(self) -> float:
+        """The same check by wording, used only when meaning cannot be measured (share of the part's words found in the need)."""
+        return _float("CAPABILITY_LINK_MIN_OVERLAP", 0.3)
+
+    # ── claim verification (src/generation/claim_verifier.py) ────────────────────
+    @property
+    def CLAIM_VERIFY_SEMANTIC(self) -> bool:
+        """Verify each claim against the text it cites by MEANING (embeddings). Off: the older wording-overlap measure, plus the same checks of
+        numbers, names, certifications and contradictions."""
+        return _pbool("CLAIM_VERIFY_SEMANTIC", True, legacy=False)
+
+    @property
+    def CLAIM_SIM_SUPPORTED(self) -> float:
+        """Meaning-similarity (0 to 1) between a claim and the closest passage of what it cites, from which it counts as backed WHEN THE JUDGE IS
+        UNAVAILABLE. Measured on real library chunks: faithful paraphrases 0.71-0.90 (median 0.79), same-topic claims the source does not state
+        0.60-0.79 (median 0.72), contradictions 0.74-0.97. Similarity alone cannot settle support; the judge does."""
+        return _float("CLAIM_SIM_SUPPORTED", 0.78)
+
+    @property
+    def CLAIM_SIM_RELATED(self) -> float:
+        """Below this the claim is about something else than what it cites: it is blocked (measured: the least similar of the same-topic claims
+        was 0.60). Between the two it is partly backed."""
+        return _float("CLAIM_SIM_RELATED", 0.55)
+
+    @property
+    def CLAIM_CONTRADICTION_OVERLAP(self) -> float:
+        """A claim that uses (nearly) the same words as a passage but is its opposite (a negation on one side only) is a contradiction
+        from this share of shared words (a paraphrase that negates differently, "operates without manual entry" for "automates entry", shares
+        fewer); a looser match is sent to the judge instead."""
+        return _float("CLAIM_CONTRADICTION_OVERLAP", 0.75)
+
+    @property
+    def CLAIM_FRAGMENT_MIN_WORDS(self) -> int:
+        """A claim this long is also checked part by part, each part against ALL the chunks it cites (a claim drawing on two documents)."""
+        return _int("CLAIM_FRAGMENT_MIN_WORDS", 14)
+
+    @property
+    def CLAIM_WINDOW_MAX_PER_CHUNK(self) -> int:
+        return _int("CLAIM_WINDOW_MAX_PER_CHUNK", 40)
+
+    @property
+    def CLAIM_WINDOW_MAX_CHARS(self) -> int:
+        return _int("CLAIM_WINDOW_MAX_CHARS", 500)
+
+    @property
+    def CLAIM_EMBED_BATCH(self) -> int:
+        return _int("CLAIM_EMBED_BATCH", 96)
+
+    @property
+    def CLAIM_LEXICAL_SUPPORTED(self) -> float:
+        """Share of a claim's words found in what it cites, from which it counts as backed when meaning cannot be measured."""
+        return _float("CLAIM_LEXICAL_SUPPORTED", 0.4)
+
+    @property
+    def CLAIM_VERIFY_JUDGE(self) -> bool:
+        """A small model reads every claim that survives the exact checks with its closest passages and says whether they entail it (ONE batched call per answer)."""
+        return _pbool("CLAIM_VERIFY_JUDGE", True, legacy=False)
+
+    @property
+    def CLAIM_JUDGE_MODEL(self) -> str:
+        """Measured on 70 labelled claims from real library chunks: gemini-3.5-flash-lite accepted 26 of 28 faithful paraphrases, all 7 claims drawing
+        on two documents, and blocked every unsupported claim and 7 of 14 inferences that add effects the source does not state. gemini-3.1-flash-lite
+        accepted every inference; gemini-3.8-flash is stricter but twice as slow and timed out on some calls."""
+        return _str("CLAIM_JUDGE_MODEL", "gemini-3.5-flash-lite")
+
+    @property
+    def CLAIM_JUDGE_MAX_CLAIMS(self) -> int:
+        return _int("CLAIM_JUDGE_MAX_CLAIMS", 24)
+
+    @property
+    def CLAIM_JUDGE_MAX_CALLS(self) -> int:
+        """Most judge calls for one answer (each takes CLAIM_JUDGE_MAX_CLAIMS claims). Claims beyond that stay unsettled, never passed as backed."""
+        return _int("CLAIM_JUDGE_MAX_CALLS", 3)
+
+    @property
+    def CLAIM_JUDGE_CHUNK_CHARS(self) -> int:
+        """How much of each cited chunk the judge reads."""
+        return _int("CLAIM_JUDGE_CHUNK_CHARS", 2500)
+
+    @property
+    def LIBRARY_BLOCKED_SHARE_MAX(self) -> float:
+        """From this share of an answer's claims blocked, the blocked claims count against its library support (the answer is mostly not from
+        the library); below it, only the lines that remain are measured."""
+        return _float("LIBRARY_BLOCKED_SHARE_MAX", 0.5)
+
+    @property
+    def CLAIM_JUDGE_TIMEOUT_MS(self) -> int:
+        return _int("CLAIM_JUDGE_TIMEOUT_MS", 15000)
+
+    @property
+    def CLAIM_DOWN_SECONDS(self) -> int:
+        """After the embedding service fails, how long the verifier uses the wording measure instead before trying it again."""
+        return _int("CLAIM_DOWN_SECONDS", 60)
+
     @property
     def MODEL_RETRIES(self) -> int:
         """Extra tries for a model call that failed with a timeout, rate limit or server error (not for bad requests or bad output)."""
-        return _int("MODEL_RETRIES", 2)
+        return _pint("MODEL_RETRIES", 2, legacy=0)
 
     @property
     def RETRY_BASE_SECONDS(self) -> float:
@@ -714,6 +1141,11 @@ class _Config:
         return _float("COPY_RETRY_RATIO", 0.34)
 
     @property
+    def COPY_REWRITE_SUPPORT_TOLERANCE(self) -> float:
+        """A rewrite (after the copy guard) is taken only if its claims are backed at least this close to the first answer's (0 to 1)."""
+        return _float("COPY_REWRITE_SUPPORT_TOLERANCE", 0.05)
+
+    @property
     def RAG_SEED(self) -> int:
         return _int("RAG_SEED", 7)
 
@@ -801,7 +1233,8 @@ class _Config:
     # Context Limits
     @property
     def CONTEXT_MAX_CHARS(self) -> int:
-        return _int("CONTEXT_MAX_CHARS", 5000)
+        """The older name of CONTEXT_PACK_CHARS (it said 5000 here while the optimizer used 8000: the optimizer's value is the one that applied)."""
+        return self.CONTEXT_PACK_CHARS
 
     @property
     def HISTORY_MAX_CHARS_PER_TURN(self) -> int:

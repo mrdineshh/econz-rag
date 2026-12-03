@@ -6,6 +6,10 @@ screen joins the sentences of one label into one block, so eight "Solution" sent
 
 Only whole claims are removed. No wording, evidence level or citation is changed, so what remains is exactly what was
 validated. No model call.
+
+Two functions. `tighten_sections` (the legacy style) also caps the sentences kept under each label. `dedupe_sections` (the natural style) removes
+repetition only: a statement is dropped when it is a repeat of an earlier one AND adds no figure or name AND cites nothing the earlier one does not.
+A parallel statement backed by another document is evidence, not repetition, and stays; and the cap on sentences and sections does not exist.
 """
 from __future__ import annotations
 
@@ -68,5 +72,44 @@ def tighten_sections(sections: List[Any], other_limit: "int | None" = None) -> i
             kept_words.append(words)
             kept.append(claim)
         section.claims = kept
+    sections[:] = [s for s in sections if s.claims]
+    return removed
+
+
+def _specifics(text: str) -> set:
+    """The figures and names a statement uses (see claim_verifier.specifics): a repeat may not carry one the earlier statement lacks."""
+    from src.generation import claim_verifier
+    found = claim_verifier.specifics(text)
+    return {f"{core}{suffix}" for core, suffix in found.numbers} | {n.lower() for n in found.names} | {a.lower() for a in found.acronyms}
+
+
+def _is_repeat_of(words: set, specifics: set, ids: set, earlier: tuple) -> bool:
+    other_words, other_specifics, other_ids = earlier
+    if not words or not ids <= other_ids or not specifics <= other_specifics:
+        return False                                  # it cites something else, or names something new: it is not a repeat
+    if len(words) < cfg.ANSWER_MIN_WORDS_TO_COMPARE:
+        return words == other_words
+    return len(words - other_words) / len(words) <= 1.0 - cfg.ANSWER_DUPLICATE_SHARE
+
+
+def dedupe_sections(sections: List[Any]) -> int:
+    """
+    Remove statements that only repeat an earlier one (in place), keeping everything that adds something: a new fact, figure, name or caveat, or
+    support from another document. Returns how many were removed. Citations are never lost: a removed statement's sources were already cited by
+    the one that stays.
+    """
+    kept: List[tuple] = []
+    removed = 0
+    for section in sections:
+        survivors = []
+        for claim in section.claims:
+            _, body = _split(claim.text)
+            words, specifics, ids = _words(body), _specifics(body), set(getattr(claim, "chunk_ids", None) or [])
+            if any(_is_repeat_of(words, specifics, ids, earlier) for earlier in kept):
+                removed += 1
+                continue
+            kept.append((words, specifics, ids))
+            survivors.append(claim)
+        section.claims = survivors
     sections[:] = [s for s in sections if s.claims]
     return removed

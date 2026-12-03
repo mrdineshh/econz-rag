@@ -24,12 +24,12 @@ def test_a_use_case_list_in_the_right_format_passes():
     assert not failed(run({"format": "use_case_list", "any_of": [["defect"]]}, GOOD_LIST))
 
 
-def test_a_use_case_answer_written_as_a_paragraph_fails_the_format_check():
+def test_a_use_case_answer_written_as_a_paragraph_fails_the_format_check(legacy_style):
     prose = "Econz helps manufacturers spot defects with vision models and report quality consistently across plants."
     assert "use cases as Challenge / Solution / Outcome" in failed(run({"format": "use_case_list"}, prose))
 
 
-def test_labels_out_of_order_are_caught():
+def test_labels_out_of_order_are_caught(legacy_style):
     bad = "### X\n- **Outcome:** a thing here.\n- **Challenge:** another thing.\n- **Solution:** a third."
     assert failed(run({"format": "use_case_list"}, bad))
 

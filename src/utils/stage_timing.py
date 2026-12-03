@@ -8,6 +8,10 @@ Per-turn timing that only observes. For one conversational turn it records
 
 Nothing here changes what the pipeline does. With no trace running every function is a cheap no-op, so code that is
 used outside a turn (scripts, tests, ingestion) is unaffected. No prompt or answer text is ever recorded.
+
+It also keeps the turn's DECISIONS: the short facts about which route and which gates the turn took (the route, the scope verdict, whether an
+answer was retried or replaced, whether a follow-up question was added). They are how the whole request lifecycle is read afterwards, and how a
+gate that silently overrode the new behaviour is found: see `note`.
 """
 from __future__ import annotations
 
@@ -27,6 +31,7 @@ class TurnTrace:
         self._stage_started = self.started
         self.stages_ms: Dict[str, float] = {}
         self.calls: List[Dict[str, Any]] = []
+        self.decisions: Dict[str, Any] = {}
 
     def _close_stage(self, now: float) -> None:
         if self._stage is not None:
@@ -48,6 +53,10 @@ class TurnTrace:
         with self._lock:
             self.calls.append(entry)
 
+    def note(self, key: str, value: Any) -> None:
+        with self._lock:
+            self.decisions[key] = value
+
     def summary(self) -> Dict[str, Any]:
         with self._lock:
             now = time.perf_counter()
@@ -59,6 +68,15 @@ class TurnTrace:
                 agg["n"] += 1
                 agg["ms"] = round(agg["ms"] + c["ms"], 1)
                 agg["failed"] += 0 if c["ok"] else 1
+                agg["tokens_in"] += (c.get("tokens") or {}).get("in", 0)
+                agg["tokens_out"] += (c.get("tokens") or {}).get("out", 0)
+                agg["tokens_cached"] += (c.get("tokens") or {}).get("cached", 0)
+            by_model: Dict[str, Dict[str, int]] = {}
+            for c in self.calls:
+                if c["kind"] == "embed":
+                    continue
+                agg = by_model.setdefault(c["model"], {"n": 0, "tokens_in": 0, "tokens_out": 0, "tokens_cached": 0})
+                agg["n"] += 1
                 agg["tokens_in"] += (c.get("tokens") or {}).get("in", 0)
                 agg["tokens_out"] += (c.get("tokens") or {}).get("out", 0)
                 agg["tokens_cached"] += (c.get("tokens") or {}).get("cached", 0)
@@ -80,6 +98,8 @@ class TurnTrace:
                 "embed_ms": round(sum(c["ms"] for c in embed), 1),
                 "failed_calls": sum(1 for c in self.calls if not c["ok"]),
                 "by_caller": by_caller,
+                "by_model": by_model,
+                "decisions": dict(self.decisions),
             }
 
 
@@ -127,6 +147,13 @@ def mark_stage(name: str) -> None:
     trace = _CURRENT.get()
     if trace is not None:
         trace.mark_stage(name)
+
+
+def note(key: str, value: Any) -> None:
+    """Record a decision the turn took (a route, a gate's verdict, a retry): short, no prompt or answer text. A no-op outside a turn."""
+    trace = _CURRENT.get()
+    if trace is not None:
+        trace.note(key, value)
 
 
 def record_call(kind: str, ms: float, model: str, caller: str, ok: bool = True, first_ms: Optional[float] = None,

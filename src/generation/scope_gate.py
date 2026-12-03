@@ -7,12 +7,15 @@ Retrieval always returns its nearest chunks, however unrelated, and a synthesis 
 model to build something out of them (a DCGC campus-AI request came back as a cloud-migration roadmap).
 The gate asks one question of the retrieved snippets: do they cover the request's core subject?
 
-  COVERED   - documents address the subject directly
-  ADJACENT  - documents hold a capability that genuinely solves the problem the request names
-  NONE      - nothing relevant; the request is out of scope
+  COVERED   - documents address the subject directly                                  -> direct support
+  ADJACENT  - documents hold related capabilities (one, or several that together
+              cover its parts), but none addresses the subject itself                 -> expand the evidence
+  NONE      - nothing relevant in what was retrieved                                  -> expand the evidence
 
-NONE becomes a fixed "contact the administrator" answer. COVERED / ADJACENT go on to generation, but only
-with the chunks the gate marked relevant, so unrelated documents cannot leak into the answer.
+The verdict is a FIRST reading of one retrieval, not a final ruling: the evidence for a question can sit in several documents, and in
+documents the first search did not return. NONE and ADJACENT therefore lead to a staged search for related and distributed evidence
+(capability_ideas.find_capability_evidence); only when that also finds nothing is the answer "insufficient evidence" (a fixed "contact
+the administrator" answer). COVERED goes on to generation with the chunks the gate marked relevant, so unrelated documents cannot leak in.
 If the model call fails the gate stays out of the way (generation would fail the same way).
 """
 from __future__ import annotations
@@ -29,12 +32,12 @@ from src.config import cfg
 OUTSIDE_LIBRARY_ERROR = "LIMITATION: outside the use-case library."
 NEEDS_GOAL_ERROR = "LIMITATION: no goal stated."
 
-_MAX_DOCS = 8
-_SNIPPET_CHARS = 400
+# (how many documents, chunks per document and characters the gate reads are settings: SCOPE_GATE_MAX_DOCS, SCOPE_GATE_CHUNKS_PER_DOC,
+#  SCOPE_GATE_SNIPPET_CHARS)
 
 _SYSTEM_PROMPT = (
     "You check whether a company's use-case library covers a request, before any answer is written.\n\n"
-    "You get USER_REQUEST and RETRIEVED_DOCS (id, title, industry, snippet). Retrieval always returns its "
+    "You get USER_REQUEST and RETRIEVED_DOCS (id, title, industry, snippets: the best passages of that doc). Retrieval always returns its "
     "nearest documents however unrelated they are, so a document being retrieved proves nothing.\n\n"
     "1. In one sentence, state the core subject of USER_REQUEST: the domain, the audience and the problem.\n"
     "2. For each doc, decide from its snippet text alone whether it addresses that subject. A shared "
@@ -45,9 +48,12 @@ _SYSTEM_PROMPT = (
     '   "COVERED"  - at least one doc addresses the core subject directly.\n'
     '   "ADJACENT" - no doc addresses it directly, but at least one doc serves the SAME KIND of organisation '
     "and audience (for example another use case for students and faculty at a university), or describes a "
-    "capability that solves the specific problem the request names in a comparable setting. Prefer this "
-    "to NONE when such a doc genuinely exists: the user can then be shown it as a related use case.\n"
-    '   "NONE"     - otherwise. Be strict: "it is also about cloud" is NONE.\n\n'
+    "capability that solves the specific problem the request names in a comparable setting, or several docs "
+    "TOGETHER cover the parts of the request (one covers one part, another a different part: list every one of "
+    "them). Prefer this to NONE when such docs genuinely exist: they are then searched further and offered as "
+    "related capabilities.\n"
+    '   "NONE"     - otherwise. Be strict: "it is also about cloud" is NONE. (NONE is not the end: the library is '
+    "searched again for related capabilities before the user is told it has nothing.)\n\n"
     "Strict JSON only:\n"
     '{"request_subject": "<one sentence>", "relevant_doc_ids": ["<id>", ...], '
     '"verdict": "COVERED" | "ADJACENT" | "NONE", "reasoning": "<one sentence>"}\n'
@@ -64,7 +70,18 @@ class ScopeVerdict:
 
     @property
     def out_of_scope(self) -> bool:
+        """Nothing in what was retrieved addresses the request. NOT a final answer: see `expandable`."""
         return self.verdict == "NONE"
+
+    @property
+    def support(self) -> str:
+        """The first reading in the words of the answer's evidence basis: direct, related (to be expanded) or none (to be expanded)."""
+        return {"COVERED": "direct", "ADJACENT": "related", "NONE": "none"}.get(self.verdict, "unjudged")
+
+    @property
+    def expandable(self) -> bool:
+        """Whether the evidence should be searched further before the request is answered or declined."""
+        return self.verdict in ("NONE", "ADJACENT")
 
 
 # "Create a use case for ...", "design a solution for ...", "give me a new proposal ...": the user wants
@@ -133,17 +150,20 @@ def needs_scope_check(plan, retrieval_mode: str, knowledge_type: str, query: str
 
 
 def _docs_payload(items) -> list[dict]:
-    """One entry per document (best chunk first), in retrieval order."""
+    """One entry per document, in retrieval order. Each carries its best chunks (not only the first), so what a document says in more than one
+    place, and what several documents say together, can be seen."""
     seen: dict[str, dict] = {}
     for item in items:
-        if item.document_id in seen or len(seen) >= _MAX_DOCS:
-            continue
-        seen[item.document_id] = {
-            "id": item.document_id,
-            "title": item.document_title,
-            "industry": item.industry,
-            "snippet": (item.content or "")[:_SNIPPET_CHARS].strip(),
-        }
+        entry = seen.get(item.document_id)
+        if entry is None:
+            if len(seen) >= cfg.SCOPE_GATE_MAX_DOCS:
+                continue
+            entry = seen[item.document_id] = {"id": item.document_id, "title": item.document_title, "industry": item.industry, "snippets": []}
+        text = (item.content or "")[:cfg.SCOPE_GATE_SNIPPET_CHARS].strip()
+        if text and len(entry["snippets"]) < cfg.SCOPE_GATE_CHUNKS_PER_DOC and text not in entry["snippets"]:
+            entry["snippets"].append(text)
+    for entry in seen.values():
+        entry["snippet"] = entry["snippets"][0] if entry["snippets"] else ""      # (the first, for readers of the older shape)
     return list(seen.values())
 
 

@@ -26,11 +26,14 @@ _STOP = frozenset(
     "any all more most some such via per vs not no yes also use used using help helps helping get gets".split()
 )
 
-# Weight of each field: a match in the section name or title says more than one in the body.
-_W_SECTION, _W_TITLE, _W_TAGS = 3, 2, 2
-_K1, _B = 1.4, 0.75
+# (the weight of each field - a match in the section name or title says more than one in the body - BM25's k1 and b, and the Reciprocal Rank
+#  Fusion constant are settings measured on the library: src/config.py, BM25_* and RRF_K)
 _REFRESH_SECONDS = 60
-RRF_K = 60
+
+
+def _params() -> Tuple[float, float, int, int, int]:
+    from src.config import cfg
+    return (cfg.BM25_K1, cfg.BM25_B, cfg.BM25_WEIGHT_SECTION, cfg.BM25_WEIGHT_TITLE, cfg.BM25_WEIGHT_TAGS)
 
 
 def _stem(tok: str) -> str:
@@ -46,16 +49,18 @@ def tokenize(text: str) -> List[str]:
 
 
 class _Index:
-    def __init__(self, rows: List[Dict[str, Any]]):
+    def __init__(self, rows: List[Dict[str, Any]], params: Optional[Tuple[float, float, int, int, int]] = None):
         self.rows = rows
+        self.params = params or _params()
+        self.k1, self.b, w_section, w_title, w_tags = self.params
         self.docs: List[Counter] = []
         self.lengths: List[int] = []
         df: Counter = Counter()
         for r in rows:
             toks: List[str] = []
-            toks += tokenize(r.get("section", "")) * _W_SECTION
-            toks += tokenize(r.get("document_title", "")) * _W_TITLE
-            toks += tokenize(" ".join(r["tags"]) if isinstance(r.get("tags"), list) else str(r.get("tags") or "")) * _W_TAGS
+            toks += tokenize(r.get("section", "")) * w_section
+            toks += tokenize(r.get("document_title", "")) * w_title
+            toks += tokenize(" ".join(r["tags"]) if isinstance(r.get("tags"), list) else str(r.get("tags") or "")) * w_tags
             toks += tokenize(r.get("content", ""))
             c = Counter(toks)
             self.docs.append(c)
@@ -74,11 +79,11 @@ class _Index:
             row = self.rows[i]
             if keep is not None and not keep(row):
                 continue
-            score, norm = 0.0, _K1 * (1 - _B + _B * self.lengths[i] / self.avg_len)
+            score, norm = 0.0, self.k1 * (1 - self.b + self.b * self.lengths[i] / self.avg_len)
             for t in q:
                 f = c.get(t)
                 if f:
-                    score += self.idf[t] * f * (_K1 + 1) / (f + norm)
+                    score += self.idf[t] * f * (self.k1 + 1) / (f + norm)
             if score > 0:
                 scored.append((row["chunk_id"], score))
         scored.sort(key=lambda x: (-x[1], x[0]))
@@ -117,11 +122,21 @@ def _load_rows(conn: Any) -> Tuple[List[Dict[str, Any]], Tuple[int, int]]:
     return rows, (n_main, len(rows) - n_main)
 
 
+def _current(index: Optional[_Index]) -> Optional[_Index]:
+    """The index, rebuilt from the rows it already holds when a BM25 setting has changed since it was made (no database read)."""
+    if index is None or index.params == _params():
+        return index
+    fresh = _Index(index.rows)
+    with _lock:
+        _cache["index"] = fresh
+    return fresh
+
+
 def _index_for(conn: Any, force: bool = False) -> Optional[_Index]:
     now = time.monotonic()
     with _lock:
         if _cache["index"] is not None and not force and now - _cache["checked"] < _REFRESH_SECONDS:
-            return _cache["index"]
+            return _current(_cache["index"])
         _cache["checked"] = now
     try:
         cur = conn.cursor()
@@ -139,7 +154,7 @@ def _index_for(conn: Any, force: bool = False) -> Optional[_Index]:
         stamp = (int(n_main), int(n_leg))
         with _lock:
             if _cache["index"] is not None and _cache["stamp"] == stamp and not force:
-                return _cache["index"]
+                return _current(_cache["index"])
         rows, _ = _load_rows(conn)
         index = _Index(rows)
         with _lock:
@@ -173,8 +188,11 @@ def lexical_search(
     return index.search(query, top_k, keep if (syn or doc_type) else None)
 
 
-def reciprocal_rank_fusion(rankings: List[List[str]], k: int = RRF_K, weights: Optional[List[float]] = None) -> Dict[str, float]:
-    """Combine several best-first id lists into one score per id (higher is better), optionally weighted."""
+def reciprocal_rank_fusion(rankings: List[List[str]], k: Optional[int] = None, weights: Optional[List[float]] = None) -> Dict[str, float]:
+    """Combine several best-first id lists into one score per id (higher is better), optionally weighted. `k` defaults to the RRF_K setting."""
+    if k is None:
+        from src.config import cfg
+        k = cfg.RRF_K
     fused: Dict[str, float] = {}
     for n, ranking in enumerate(rankings):
         w = weights[n] if weights else 1.0

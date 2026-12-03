@@ -12,7 +12,11 @@ Protections, so useful evidence is not lost for wording alone:
   - a chunk that names an entity the question names (a product, an industry) is kept;
   - a chunk the first-stage search (vector + keyword) ranked among its best, and that reaches a lower "supporting" score, is kept;
   - a chunk from the same document as a relevant chunk gets a small context bonus;
-  - for a question with several parts, the best chunk for each part is kept when it is relevant enough, and a part with none is reported.
+  - for a question with several parts, the best chunk for each part is kept when it is relevant enough, and a part with none is reported;
+  - with diversity on (RELEVANCE_DIVERSITY above 0): the best relevant chunk for each named entity is placed first, and the rest are ordered so
+    that a chunk repeating what an already chosen one says (the same section, the same document) yields to evidence from another document. It
+    never changes how many chunks are chosen: only which, and in what order (the order is the priority the context step packs by). Similar text in
+    DIFFERENT documents is corroboration, not redundancy, and is not penalised.
 
 Nothing here is fixed in the code: scorer, thresholds, weights and limits are all settings. If the scorer cannot run, a keyword-overlap scorer
 takes over, the absolute thresholds (calibrated for the first scorer) are not applied, and the change is recorded. Every chunk keeps its source
@@ -52,6 +56,8 @@ class Settings:
     support_min: float = _setting("RELEVANCE_SUPPORT_MIN_SCORE")
     part_min: float = _setting("RELEVANCE_PART_MIN_SCORE")
     max_parts: int = _setting("RELEVANCE_MAX_PARTS")
+    diversity: float = _setting("RELEVANCE_DIVERSITY")
+    diversity_same_document: float = _setting("RELEVANCE_DIVERSITY_SAME_DOCUMENT")
 
     @classmethod
     def from_config(cls, config: Any = None) -> "Settings":
@@ -62,7 +68,8 @@ class Settings:
             max_keep=config.RELEVANCE_MAX_KEEP, candidates=config.RELEVANCE_CANDIDATES, w_question=config.RELEVANCE_WEIGHT_QUESTION,
             w_intent=config.RELEVANCE_WEIGHT_INTENT, entity_bonus=config.RELEVANCE_ENTITY_BONUS, context_bonus=config.RELEVANCE_CONTEXT_BONUS,
             support_rank=config.RELEVANCE_SUPPORT_RANK, support_min=config.RELEVANCE_SUPPORT_MIN_SCORE, part_min=config.RELEVANCE_PART_MIN_SCORE,
-            max_parts=config.RELEVANCE_MAX_PARTS)
+            max_parts=config.RELEVANCE_MAX_PARTS, diversity=config.RELEVANCE_DIVERSITY,
+            diversity_same_document=config.RELEVANCE_DIVERSITY_SAME_DOCUMENT)
 
     def as_dict(self) -> Dict[str, Any]:
         return dict(self.__dict__)
@@ -150,6 +157,32 @@ def _mentions(text: str, entities: Sequence[str]) -> bool:
     return any(e and re.search(rf"(?<![a-z0-9]){re.escape(e.lower())}(?![a-z0-9])", low) for e in entities)
 
 
+def _section_key(item: Dict[str, Any]) -> str:
+    return " ".join(str(item.get("section_heading_original") or item.get("section") or "").lower().split())
+
+
+def diverse_order(chosen: List[int], final: List[float], candidates: List[Dict[str, Any]], first: Sequence[int], settings: "Settings",
+                  limit: int) -> List[int]:
+    """
+    The chosen chunks in priority order, at most `limit` of them: those in `first` (covering a part or an entity), then repeatedly the chunk with
+    the highest relevance minus `diversity` times how much it repeats what is already picked. A chunk repeats another when it is the same section
+    (1.0) or the same document (diversity_same_document); a chunk of another document repeats nothing.
+    """
+    picked = [n for n in dict.fromkeys(first) if n in set(chosen)][:limit]
+    pool = [n for n in chosen if n not in picked]
+    while pool and len(picked) < limit:
+        def gain(n: int) -> float:
+            redundancy = 0.0
+            for p in picked:
+                if candidates[n].get("document_id") == candidates[p].get("document_id"):
+                    redundancy = max(redundancy, 1.0 if _section_key(candidates[n]) == _section_key(candidates[p]) else settings.diversity_same_document)
+            return final[n] - settings.diversity * redundancy
+        best = max(pool, key=lambda n: (gain(n), final[n], -n))
+        picked.append(best)
+        pool.remove(best)
+    return picked
+
+
 def _score_all(scorer: Any, references: List[str], items: List[Dict[str, Any]]) -> Dict[str, List[float]]:
     """Every reference against every candidate, the references in parallel (each is one call to the scorer)."""
     unique = list(dict.fromkeys(references))
@@ -232,8 +265,21 @@ def select_evidence(
             reason.setdefault(at, f"covers a part of the question: {part}")
 
     chosen = sorted(reason, key=lambda n: (-final[n], n))
-    if len(chosen) > limit:                                           # protected ones first, then by relevance
-        head = list(dict.fromkeys(protected))[:limit]
+    covering = list(dict.fromkeys(protected))
+    if settings.diversity > 0:
+        # each named entity is covered by its best chunk (when that chunk was kept) before any entity has a second one
+        for entity in entities:
+            holders = [n for n in range(len(candidates)) if n in reason and _mentions(_chunk_text(candidates[n]), [entity])]
+            if holders:
+                covering.append(max(holders, key=lambda n: (final[n], -n)))
+        covering = list(dict.fromkeys(covering))
+        # who is in: the chunks that cover a part or an entity are guaranteed a place, the rest fill by relevance less redundancy;
+        # in what order: by that same relevance-less-redundancy alone (covering a part earns a place, not first place: the order is the priority
+        # the context step and the writer follow, and putting these first made the first relevant chunk appear later)
+        members = diverse_order(chosen, final, candidates, covering, settings, limit)
+        chosen = diverse_order(members, final, candidates, [], settings, len(members))
+    elif len(chosen) > limit:                                         # protected ones first, then by relevance
+        head = covering[:limit]
         chosen = head + [n for n in chosen if n not in head][: limit - len(head)]
         chosen.sort(key=lambda n: (-final[n], n))
 
@@ -247,7 +293,8 @@ def select_evidence(
             if n not in reason:
                 reason[n] = "kept so the next step can judge it: too little else was relevant"
                 chosen.append(n)
-        chosen.sort(key=lambda n: (-final[n], n))
+        if settings.diversity <= 0:
+            chosen.sort(key=lambda n: (-final[n], n))
 
     selected_set = set(chosen)
     out: List[Dict[str, Any]] = []
@@ -264,11 +311,16 @@ def select_evidence(
             item["relevance_selected"] = True
             out.append(item)
         else:
-            dropped.append({"chunk_id": item.get("chunk_id"), "document_id": item.get("document_id"), "relevance": detail["relevance"], "reason": detail["reason"]})
-    out.sort(key=lambda it: (-it["score_detail"]["relevance"], it["score_detail"]["first_stage_rank"]))
+            dropped.append({"chunk_id": item.get("chunk_id"), "document_id": item.get("document_id"), "section": item.get("section_heading_original") or item.get("section"),
+                            "first_stage_rank": n + 1, "relevance": detail["relevance"], "reason": detail["reason"]})
+    if settings.diversity > 0:                                       # the diverse order IS the priority
+        position = {n: i for i, n in enumerate(chosen)}
+        out.sort(key=lambda it: position.get(it["score_detail"]["first_stage_rank"] - 1, len(position)))
+    else:
+        out.sort(key=lambda it: (-it["score_detail"]["relevance"], it["score_detail"]["first_stage_rank"]))
     for item in unscored:
-        dropped.append({"chunk_id": item.get("chunk_id"), "document_id": item.get("document_id"), "relevance": None,
-                        "reason": "beyond the candidates scored"})
+        dropped.append({"chunk_id": item.get("chunk_id"), "document_id": item.get("document_id"), "section": item.get("section_heading_original") or item.get("section"),
+                        "first_stage_rank": None, "relevance": None, "reason": "beyond the candidates scored"})
 
     summary = {
         "scorer": getattr(used, "name", "?"), "status": status, "candidates": len(candidates), "selected": len(out), "dropped": len(dropped),

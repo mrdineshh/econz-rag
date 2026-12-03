@@ -91,6 +91,16 @@ class LineageView:
     doc_type: str
     industry: str
     content_preview: str = ""       # short preview for the UI
+    # Where in the library the evidence is (all optional, for the source list and the Context panel; never passed into a prompt)
+    document_title: str = ""
+    source_relative_path: str = ""  # the document's path in the library
+    folder: str = ""                # its folder (the path without the file name)
+    source_start_line: Optional[int] = None
+    source_end_line: Optional[int] = None
+    page_start: Optional[int] = None
+    page_end: Optional[int] = None
+    parent_section: Optional[str] = None
+    also_found_in: List[str] = field(default_factory=list)
 
 
 @dataclass

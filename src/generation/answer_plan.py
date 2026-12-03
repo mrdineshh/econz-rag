@@ -8,8 +8,9 @@ intent, the separate parts, and whether it asks for something to be written. Thi
 follows. It does not look for words: "what does the healthcare one pager cover" and "write me a one pager" contain the same words and are
 different requests, and only the reading of the whole message can tell them apart.
 
-The formats (their instructions, which kinds use the Challenge / Solution / Outcome layout, how technical an answer may be) are in
-answer_formats.json, edited without touching code. If the plan cannot be made the old layout is used: a plan only ever adds shape.
+The formats (their instructions, how technical an answer may be) are in answer_formats.json, edited without touching code. With ANSWER_STYLE
+natural (the default) they describe what each kind of answer needs and set no length limits and no required labels; the legacy set (with the
+Challenge / Solution / Outcome layout for use-case detail) is used when ANSWER_STYLE is legacy. If the plan cannot be made the old layout is used: a plan only ever adds shape.
 """
 from __future__ import annotations
 
@@ -104,7 +105,9 @@ def plan_answer(understanding: Any = None, need: Any = None, answer_type: str = 
         parts = list(parts if parts is not None else (getattr(need, "asks", None) or []))
         parts = parts if len(parts) >= 2 else []
         key, why = choose_format(answer_type, intent, len(parts), data)
-        spec = data["formats"].get(key) or data["formats"][data.get("default_format", "options")]
+        natural = cfg.ANSWER_STYLE != "legacy" and "natural_formats" in data
+        table = data["natural_formats" if natural else "formats"]
+        spec = table.get(key) or table[data.get("default_format", "options")]
         limit = int(spec.get("max_claims_per_section") or 0)
         sections = max_sections or cfg.ANSWER_MAX_SECTIONS
         instruction = (spec.get("instruction") or "").format(
@@ -112,7 +115,7 @@ def plan_answer(understanding: Any = None, need: Any = None, answer_type: str = 
         return AnswerPlan(key=key, label=spec.get("label", key), instruction=instruction, labels=bool(spec.get("labels")),
                           technical=bool(spec.get("technical")), keep_template=bool(spec.get("keep_template")),
                           follow_up=bool(spec.get("follow_up", True)), max_claims=limit, parts=parts,
-                          common_rules=data.get("common_rules", ""), source=why)
+                          common_rules=data.get("natural_common_rules" if natural else "common_rules", ""), source=why)
     except Exception as exc:
         print(f"[answer_plan] no plan ({type(exc).__name__}: {str(exc)[:120]}); the standard layout is used")
         return None

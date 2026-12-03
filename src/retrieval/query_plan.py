@@ -10,6 +10,8 @@ From an understood question to the searches that are run.
   - An added search must keep the question's intent. It may use only the question's own words, the understood need and capabilities,
     and words that exist in the library. A search that brings in an unrelated subject (a made-up assumption) is dropped.
   - Names from the library that the question mentions (a product, an industry) are passed on so the keyword search can weigh them.
+  - Searches that were NOT added (the question looked clear) are kept in reserve as `expansions`. They are run only if the first pass comes
+    back thin (src/retrieval/adaptive.py), so a clear question is searched once and a hard one is searched wider, on evidence, not on a guess.
 
 Pure functions: no model call, nothing read from the network.
 """
@@ -39,7 +41,7 @@ _NEEDS_CONTEXT = re.compile(
 class SearchQuery:
     text: str
     weight: float
-    role: str                       # "original" | "core" | "need" | "alternative" | "capability"
+    role: str                       # "original" | "core" | "need" | "alternative" | "capability" | "expansion"
 
 
 @dataclass
@@ -48,6 +50,7 @@ class QueryPlan:
     queries: List[SearchQuery] = field(default_factory=list)
     entities: List[str] = field(default_factory=list)           # library names the question mentions (weighed by the keyword search)
     reasons: List[str] = field(default_factory=list)            # why searches were added or dropped, for the trace
+    expansions: List[SearchQuery] = field(default_factory=list)  # searches held in reserve for a thin first pass (run by adaptive retrieval)
 
     def texts(self) -> List[str]:
         return [q.text for q in self.queries]
@@ -57,7 +60,8 @@ class QueryPlan:
 
     def trace(self) -> Dict[str, Any]:
         return {"primary": self.primary, "queries": [{"text": q.text, "weight": q.weight, "role": q.role} for q in self.queries],
-                "entities": self.entities, "reasons": self.reasons}
+                "entities": self.entities, "reasons": self.reasons,
+                "expansions": [{"text": q.text, "weight": q.weight, "role": q.role} for q in self.expansions]}
 
 
 def _content_words(text: str) -> Set[str]:
@@ -167,5 +171,43 @@ def build_query_plan(original: str, standalone: str, need: Any = None, entities:
         if len(plan.queries) == 1:
             plan.reasons.append("the question is clear: searched as asked")
 
+        # In reserve: every intent-preserving search that was not used above, for a first pass that comes back thin.
+        reserve: List[SearchQuery] = []
+        in_use = {" ".join(q.text.lower().split()) for q in plan.queries}
+        for text, weight, role in ([(getattr(need, "need", ""), cfg.SEARCH_WEIGHT_NEED, "expansion")]
+                                   + [(a, cfg.SEARCH_WEIGHT_ALTERNATIVE, "expansion") for a in getattr(need, "search_queries", [])]
+                                   + [(c, cfg.SEARCH_WEIGHT_CAPABILITY, "expansion") for c in capabilities]):
+            key = " ".join((text or "").lower().split())
+            if not key or key in in_use or not is_intent_preserving(text, anchors, known):
+                continue
+            in_use.add(key)
+            reserve.append(SearchQuery(" ".join(text.split()), weight, role))
+        plan.expansions = reserve[: cfg.ADAPTIVE_MAX_EXTRA_QUERIES]
+
     plan.entities = entities_in_library([primary] + [q.text for q in plan.queries[1:]], entities or [], vocab)
     return plan
+
+
+def configure_plan(retrieval_plan: Any, search: QueryPlan, need: Any, entities: Optional[List[Dict[str, str]]] = None) -> None:
+    """
+    Put a query plan onto the retrieval plan the retrieval reads: the searches and their weights, the drift check, the entity terms, near-duplicate
+    folding, what every candidate is judged against (the person's own question, the understood need, the separate parts, the named entities), and
+    the searches held in reserve. The conversation and the benchmark both call this, so the benchmark measures the path production takes.
+    """
+    if retrieval_plan is None:
+        return
+    retrieval_plan.search_queries = search.texts()
+    retrieval_plan.query_weights = search.weights()               # (read by the retrieval: weighted rank fusion across the searches)
+    retrieval_plan.query_roles = [q.role for q in search.queries]
+    retrieval_plan.min_similarity = cfg.SEARCH_MIN_SIMILARITY     # a search too far from the question, by meaning, is not run
+    retrieval_plan.entity_terms = search.entities                 # library names the question mentions: weighed by the keyword search
+    retrieval_plan.near_dedupe = True                             # the same text found twice is shown once, naming where else it was
+    retrieval_plan.expansion_queries = [q.text for q in search.expansions]
+    retrieval_plan.expansion_weights = [q.weight for q in search.expansions]
+    capabilities = list(getattr(need, "capabilities", []) or [])
+    retrieval_plan.relevance = {
+        "question": search.primary,
+        "intent": getattr(need, "need", ""),
+        "parts": capabilities if len(capabilities) >= 2 else [],
+        "entities": [e.get("text", "") for e in (entities or []) if e.get("type") in cfg.RELEVANCE_ENTITY_TYPES],
+    }

@@ -89,7 +89,7 @@ def test_an_invented_use_case_is_composed_however_the_model_labelled_it():
     assert is_generated_use_case(_g("USE_CASE_DISCOVERY", support=0.14, levels=("DERIVED", "FACT")))
 
 
-def test_the_threshold_sits_between_the_two_measured_groups(monkeypatch):
+def test_the_threshold_sits_between_the_two_measured_groups(legacy_style, monkeypatch):
     assert 0.15 < cfg.LIBRARY_SUPPORT_MIN < 0.66
     assert is_generated_use_case(_g("FACTUAL_LOOKUP", support=0.39)) and not is_generated_use_case(_g("FACTUAL_LOOKUP", support=0.41))
     monkeypatch.setenv("LIBRARY_SUPPORT_MIN", "0.8")
@@ -178,13 +178,13 @@ def _strong():
     return _library_answer(["CLD-1"], levels=("FACT", "FACT")).model_copy(update={"library_support": 0.72})
 
 
-def test_a_bad_first_sample_is_written_again_and_the_good_one_is_shown(monkeypatch):
+def test_a_bad_first_sample_is_written_again_and_the_good_one_is_shown(monkeypatch, legacy_style):
     """Seen live: the welcome-card question was refused once as 'composed' while the same question passed every time locally."""
     resp, written = _turn_with_answers(monkeypatch, [_weak(), _strong()])
     assert written == 2 and not resp.grounded_response.out_of_scope
 
 
-def test_an_answer_that_is_composed_both_times_is_still_refused(monkeypatch):
+def test_an_answer_that_is_composed_both_times_is_still_refused(monkeypatch, legacy_style):
     resp, written = _turn_with_answers(monkeypatch, [_weak(), _weak()])
     assert written == 2 and resp.grounded_response.out_of_scope                       # invented use cases still stop
 
@@ -200,7 +200,7 @@ def test_a_request_that_is_composed_by_its_kind_is_not_retried(monkeypatch):
     assert written == 1 and resp.grounded_response.out_of_scope                       # a second sample would be composed again
 
 
-def test_a_failed_second_try_keeps_the_refusal_and_never_breaks_the_turn(monkeypatch):
+def test_a_failed_second_try_keeps_the_refusal_and_never_breaks_the_turn(monkeypatch, legacy_style):
     from unittest.mock import patch
     calls = []
 

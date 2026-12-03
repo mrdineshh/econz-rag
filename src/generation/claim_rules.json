@@ -1,0 +1,25 @@
+{
+ "_about": "What the claim verifier (claim_verifier.py), the response validator and the library-support measure treat as risky or as plain wording. Plain text, edited here without touching code. forbidden_phrases are blocked UNLESS the cited evidence itself states them. unsupported_entity_patterns are blocked unless the matched text is in the evidence.",
+ "claim_labels": ["Challenge", "Solution", "Outcome", "Capability", "How it works", "What it takes", "In practice", "Goal", "Need", "Idea"],
+ "not_a_statement_labels": ["Next step", "To validate", "Note"],
+ "forbidden_phrases": [
+  "\\b(we guarantee|guaranteed|guarantees|100\\s*%\\s*(success|accuracy|uptime|reliability))\\b",
+  "\\b(proven to deliver|proven results)\\b",
+  "\\b(industry.?leading( \\w+)?)\\b",
+  "\\b(never fails?|zero.?downtime)\\b",
+  "\\bROI of \\d+\\s*%",
+  "\\b\\d+x (faster|better|cheaper|more efficient)\\b",
+  "\\b(certified|accredited|ISO.?\\d+|SOC\\s*2)\\b",
+  "\\b(millions? of (customers?|users?|transactions?))\\b"
+ ],
+ "unsupported_entity_patterns": [
+  "\\b(our client|a client|client name|customer name|company X|acme)\\b",
+  "\\bdeployed (at|by|for) [A-Z][a-zA-Z]{2,}\\b",
+  "\\bcase study at [A-Z][a-zA-Z]{2,}\\b"
+ ],
+ "negation_words": ["not", "no", "never", "cannot", "cant", "without", "none", "nor", "neither", "lacks", "lacking", "unable", "doesnt", "dont", "isnt", "arent", "wasnt", "werent", "wont", "wouldnt", "shouldnt", "couldnt", "didnt", "hasnt", "havent", "hadnt"],
+ "lexical_stopwords": ["the", "a", "an", "and", "or", "of", "for", "to", "in", "on", "at", "by", "with", "from", "as", "is", "are", "be", "it", "its", "this", "that", "these", "those", "their", "they", "can", "will", "help", "helps", "use", "using", "used", "into", "than", "then", "also", "such", "more", "most", "each", "per", "via"],
+ "expansion_connectives": ["of", "and", "the", "for", "to", "in", "on", "as", "a", "an"],
+ "ignore_capitalised": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"],
+ "fragment_splitters": [" and ", ", while ", ", with ", ", but ", ", which ", " as well as ", " so that ", " whereas "]
+}

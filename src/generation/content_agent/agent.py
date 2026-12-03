@@ -182,6 +182,7 @@ _EMAIL_COMMON_RULES = """\
 - Every claim about Econz or the use case must come from the Knowledge Context. Do NOT include [brackets], source IDs, headings or bullet points.
 - Everything about the call, the event or the executive comes ONLY from the RECIPIENT block. Never invent what was discussed, a date, a time, a link, a speaker or an agenda. A detail that is not provided is left out, never guessed.
 - Never say anything is attached, enclosed or being sent with this email, and never mention other clients, "similar organisations" or past projects.
+- Never write "as agreed" (or say anything was agreed) unless the RECIPIENT block says it was: what was DISCUSSED is not what was AGREED.
 - greeting and sign_off are replaced by the system with the real recipient and sender; leave them as shown.
 """
 
@@ -250,6 +251,7 @@ _INVENTED_EARLIER_CONTACT = re.compile(
     r"(?:conversations?|discussions?|chat|contact)|(?:earlier|previous) (?:conversations?|discussions?|contact)|when we (?:last )?(?:spoke|met|talked)|"
     r"if you were in touch)", re.I)
 _INVENTED_AGREEMENT = re.compile(r"\b(as (?:we )?(?:agreed|discussed)|per our (?:discussion|conversation|call)|you (?:mentioned|told me|said))\b", re.I)
+_INVENTED_AGREED = re.compile(r"\bas (?:we |you )?(?:had )?agreed\b", re.I)
 _INVENTED_PROMISE = re.compile(r"\bI(?:'ll| will) (?:send|share|follow up|get back)\b", re.I)
 _SAFE_CTA = {"follow_up": "Would a short call to agree the next step be useful?",
              "event_invite": "Reply to this email and I will send you the details.",
@@ -272,6 +274,8 @@ def _drop_unsupported_claims(result: Dict[str, Any], details: Dict[str, Any], ki
         banned += [_INVENTED_AGREEMENT, _INVENTED_PROMISE]
     if kind == "follow_up" and details.get("discussed") and not details.get("next_step"):
         banned.append(_INVENTED_PROMISE)
+    if kind == "follow_up" and "agree" not in given:
+        banned.append(_INVENTED_AGREED)          # what was discussed is given; that anything was AGREED is not
     removed = []
 
     def clean(text: str) -> str:

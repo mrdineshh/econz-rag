@@ -35,7 +35,12 @@ param (
     [switch]$Promote,
     # Smart retrieval (src/conversation/need_reader.py): one model call reads what the person needs before the library is searched.
     # Off unless named here, because the deploy replaces all settings. It runs on Vertex AI as the service account (no key).
-    [switch]$SmartRetrieval
+    [switch]$SmartRetrieval,
+    # The pipeline profile the service runs (src/config.py RAG_PROFILE): "v2" is the redesigned pipeline as a whole (smart retrieval, natural answers,
+    # claim-level verification, advisory scope check, adaptive context), "legacy" restores the earlier behaviour in one step. Name the SAME profile the
+    # release gate was run with (RAG_PROFILE=v2 python scripts/run_conversation_eval.py): the gate report records it. Empty = each setting's own default.
+    [ValidateSet("", "v2", "legacy")]
+    [string]$Profile = ""
 )
 
 # The project's own Python when there is one (the gate check needs the project's packages), else whatever is on the path.
@@ -224,6 +229,7 @@ $EnvPairs = @($EnvVars -split ',(?=[A-Za-z_][A-Za-z0-9_]*=)')
 $EnvPairs += "ALLOWED_EMAIL_DOMAINS=$AllowedDomains"
 $EnvPairs += "ADMIN_EMAILS=$AdminEmails"
 if ($SmartRetrieval) { $EnvPairs += "SMART_RETRIEVAL=true" }
+if ($Profile) { $EnvPairs += "RAG_PROFILE=$Profile" }
 $EnvArg = "^##^" + ($EnvPairs -join "##")
 Write-Host "  Sign-in limited to: $AllowedDomains" -ForegroundColor DarkGray
 Write-Host "  Administrators    : $AdminEmails" -ForegroundColor DarkGray

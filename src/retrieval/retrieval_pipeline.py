@@ -169,6 +169,10 @@ class EvidenceItem:
     tags: List[str] = field(default_factory=list)
     source_start_line: Optional[int] = None
     source_end_line: Optional[int] = None
+    # The pages of the source document a chunk came from, when the ingested record carries them (the PDF conversion drops page numbers today, so
+    # these are None for the current library; they are passed on unchanged as soon as ingestion stores them).
+    page_start: Optional[int] = None
+    page_end: Optional[int] = None
     # Chunks that held the same text and were folded into this one ("<document_id>/<chunk_id>"): nothing about where the text came from is lost.
     also_found_in: List[str] = field(default_factory=list)
     # Why the chunk was kept: every score that was measured (vector, fusion, relevance to the question and to the intent), whether it
@@ -499,6 +503,8 @@ def retrieve_evidence(
                     tags=item.get("tags") or [],
                     source_start_line=item.get("source_start_line"),
                     source_end_line=item.get("source_end_line"),
+                    page_start=item.get("page_start"),
+                    page_end=item.get("page_end"),
                     also_found_in=list(item.get("also_found_in") or []),
                 )
             )
@@ -786,6 +792,8 @@ def retrieve_evidence_multi_query(
                     tags=item.get("tags") or [],
                     source_start_line=item.get("source_start_line"),
                     source_end_line=item.get("source_end_line"),
+                    page_start=item.get("page_start"),
+                    page_end=item.get("page_end"),
                     also_found_in=list(item.get("also_found_in") or []),
                     score_detail=dict(item.get("score_detail") or {}),
                 )

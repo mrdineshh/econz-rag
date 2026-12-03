@@ -1,10 +1,33 @@
 {
- "_about": "How an answer is shaped for each kind of question. Plain text, edited here without touching code. The kind is chosen from what the question MEANS (read by the understanding step: the answer type and intent it returns), never from words such as 'email' or 'one pager', which may just be the thing being asked about. A format with keep_template true leaves the long-standing layout of the prompt builder in charge (list of use cases, one use case in detail).",
+ "_about": "How an answer is shaped for each kind of question. Plain text, edited here without touching code. The kind is chosen from what the question MEANS (read by the understanding step: the answer type and intent it returns), never from words such as 'email' or 'one pager', which may just be the thing being asked about. A format with keep_template true leaves the long-standing layout of the prompt builder in charge (list of use cases, one use case in detail). The `natural_formats` and `natural_common_rules` are used when ANSWER_STYLE is natural (the default): the same kinds of answer, described by what each needs, with no bullet or section limits and no required Challenge / Solution / Outcome labels. `formats` and `common_rules` are the earlier fixed layouts, used when ANSWER_STYLE is legacy.",
  "rules": [
-  {"when": {"parts_at_least": 2}, "use": "multi_part"},
-  {"when": {"answer_type": "single_solution", "intent": "find_solution"}, "use": "options"},
-  {"when": {"answer_type": "single_solution", "intent": "explain"}, "use": "solution_detail"},
-  {"when": {"answer_type": "list", "intent": "find_solution"}, "use": "options"}
+  {
+   "when": {
+    "parts_at_least": 2
+   },
+   "use": "multi_part"
+  },
+  {
+   "when": {
+    "answer_type": "single_solution",
+    "intent": "find_solution"
+   },
+   "use": "options"
+  },
+  {
+   "when": {
+    "answer_type": "single_solution",
+    "intent": "explain"
+   },
+   "use": "solution_detail"
+  },
+  {
+   "when": {
+    "answer_type": "list",
+    "intent": "find_solution"
+   },
+   "use": "options"
+  }
  ],
  "answer_type_to_format": {
   "single_solution": "options",
@@ -30,55 +53,187 @@
  "formats": {
   "direct_answer": {
    "label": "a direct answer",
-   "labels": false, "technical": false, "keep_template": false, "follow_up": false, "max_claims_per_section": 4,
+   "labels": false,
+   "technical": false,
+   "keep_template": false,
+   "follow_up": false,
+   "max_claims_per_section": 4,
    "instruction": "The person asked something that has a short answer (a fact, a yes or no, a price, whether something exists). Use ONE section. The FIRST bullet is the answer itself, in one sentence (say plainly if the answer is no, or if the evidence does not say). At most {max_claims} supporting bullets after it, only what helps. No Challenge, Solution or Outcome labels, no introduction, no summary."
   },
   "options": {
    "label": "the best-fitting solutions, with why they fit",
-   "labels": false, "technical": false, "keep_template": false, "follow_up": true, "max_claims_per_section": 3,
+   "labels": false,
+   "technical": false,
+   "keep_template": false,
+   "follow_up": true,
+   "max_claims_per_section": 3,
    "instruction": "The person described a need and wants to know what we have for it. Open with the direct answer: the solution that fits best, or that nothing fits fully. Then at most {max_sections} sections, best fit first, each named after the solution. In each: what it does for the customer's people (1-2 bullets) and how it meets THIS need (1 bullet). If only part of the need is met, say which part is not. No Challenge, Solution or Outcome labels."
   },
   "solution_detail": {
    "label": "one solution in detail",
-   "labels": true, "technical": false, "keep_template": true, "follow_up": true, "max_claims_per_section": 0,
+   "labels": true,
+   "technical": false,
+   "keep_template": true,
+   "follow_up": true,
+   "max_claims_per_section": 0,
    "instruction": ""
   },
   "list": {
    "label": "a list",
-   "labels": false, "technical": false, "keep_template": true, "follow_up": true, "max_claims_per_section": 0,
+   "labels": false,
+   "technical": false,
+   "keep_template": true,
+   "follow_up": true,
+   "max_claims_per_section": 0,
    "instruction": ""
   },
   "comparison": {
    "label": "a comparison",
-   "labels": false, "technical": false, "keep_template": false, "follow_up": true, "max_claims_per_section": 4,
+   "labels": false,
+   "technical": false,
+   "keep_template": false,
+   "follow_up": true,
+   "max_claims_per_section": 4,
    "instruction": "The person wants two or more things compared. Open with one sentence that states the main difference. Then one section per option, each covering the SAME aspects in the same order (what it is for, who uses it, what it gives, limits) so the options can be read side by side; use only aspects the evidence states for every option, and say plainly when the evidence has nothing on an aspect for one of them. End with a section 'Which to choose' saying when each fits best. No Challenge, Solution or Outcome labels."
   },
   "explanation": {
    "label": "an explanation",
-   "labels": false, "technical": false, "keep_template": false, "follow_up": true, "max_claims_per_section": 4,
+   "labels": false,
+   "technical": false,
+   "keep_template": false,
+   "follow_up": true,
+   "max_claims_per_section": 4,
    "instruction": "The person wants to understand how or why something works or what it covers. Answer the question asked in the FIRST bullet, then explain in the order a customer would meet it, in at most {max_sections} sections of at most {max_claims} bullets. Stay on the thing asked about: no general background, no other products. No Challenge, Solution or Outcome labels."
   },
   "steps": {
    "label": "steps",
-   "labels": false, "technical": true, "keep_template": false, "follow_up": false, "max_claims_per_section": 8,
+   "labels": false,
+   "technical": true,
+   "keep_template": false,
+   "follow_up": false,
+   "max_claims_per_section": 8,
    "instruction": "The person asks how to do something. Give it as ordered steps, one section named 'Steps', one short bullet per step in the order they happen, each starting with what is done. Include only steps the evidence states; if the evidence covers only some steps, give those and say which part is not described. No Challenge, Solution or Outcome labels."
   },
   "recommendation": {
    "label": "a recommendation",
-   "labels": false, "technical": false, "keep_template": false, "follow_up": true, "max_claims_per_section": 3,
+   "labels": false,
+   "technical": false,
+   "keep_template": false,
+   "follow_up": true,
+   "max_claims_per_section": 3,
    "instruction": "The person wants advice on what to choose or do. Start with the recommendation in one sentence and the single strongest reason. Then a section 'Why' (at most {max_claims} bullets of reasons the evidence supports) and, only if useful, a section 'Alternatives' (what else could fit and when). Say plainly what the evidence cannot settle. No Challenge, Solution or Outcome labels."
   },
   "summary": {
    "label": "a summary",
-   "labels": false, "technical": false, "keep_template": false, "follow_up": true, "max_claims_per_section": 3,
+   "labels": false,
+   "technical": false,
+   "keep_template": false,
+   "follow_up": true,
+   "max_claims_per_section": 3,
    "instruction": "The person wants an overview. Give at most {max_sections} sections, each a theme named in a few words, each with at most {max_claims} bullets. The first line says in one sentence what the whole picture is. Keep to what the evidence states; do not pad. No Challenge, Solution or Outcome labels."
   },
   "multi_part": {
    "label": "a question with several parts",
-   "labels": false, "technical": false, "keep_template": false, "follow_up": true, "max_claims_per_section": 3,
+   "labels": false,
+   "technical": false,
+   "keep_template": false,
+   "follow_up": true,
+   "max_claims_per_section": 3,
    "instruction": "The person asked for several things. Use one section per part, in the order asked, each named after that part: {parts}. Answer each part from the evidence. If the evidence has nothing for a part, still give its section with one bullet saying that nothing was found for it. Finish with one sentence on how the parts fit together only if the evidence supports it. No Challenge, Solution or Outcome labels."
   }
  },
- "common_rules": "- The FIRST thing in the answer must answer the question asked; do not open with background.\n- Use only what the evidence states. If two pieces of evidence disagree, say so and cite both; never blend them into one claim.\n- Put what the evidence does not cover in `not_covered` (short phrases), and say it plainly in the answer where it matters; never fill a gap with a guess.\n- Say each thing once. Leave out details that do not help answer this question.\n- Keep names of products and use cases exactly as the evidence gives them."
+ "common_rules": "- The FIRST thing in the answer must answer the question asked; do not open with background.\n- Use only what the evidence states. If two pieces of evidence disagree, say so and cite both; never blend them into one claim.\n- Put what the evidence does not cover in `not_covered` (short phrases), and say it plainly in the answer where it matters; never fill a gap with a guess.\n- Say each thing once. Leave out details that do not help answer this question.\n- Keep names of products and use cases exactly as the evidence gives them.",
+ "natural_formats": {
+  "direct_answer": {
+   "label": "a direct answer",
+   "labels": false,
+   "technical": false,
+   "keep_template": false,
+   "follow_up": false,
+   "max_claims_per_section": 0,
+   "instruction": "The person asked something that can be answered directly (a fact, a yes or no, a price, whether something exists). Say the answer in the first sentence, plainly if it is no or if the evidence does not say. Then add the detail that makes the answer usable: the conditions, the reasons, the specifics. A short question deserves a short answer; add as much as helps and no more. Prose is usually the right form."
+  },
+  "options": {
+   "label": "the best-fitting solutions, with why they fit",
+   "labels": false,
+   "technical": false,
+   "keep_template": false,
+   "follow_up": true,
+   "max_claims_per_section": 0,
+   "instruction": "The person described a need and wants to know what the library has for it. Open with the direct answer: what fits best, or that nothing fits fully. Then cover each solution that fits, best fit first, with as much detail as helps the person judge it: what it does, how it meets THIS need, and what it takes or leaves uncovered. Name each solution as the library does. If only part of the need is met, say which part is not."
+  },
+  "solution_detail": {
+   "label": "one solution in detail",
+   "labels": false,
+   "technical": false,
+   "keep_template": false,
+   "follow_up": true,
+   "max_claims_per_section": 0,
+   "instruction": "The person wants one solution explained. Explain it fully: what it is, the problem it addresses, how it works as far as the evidence says (including the components and services it is built from), what it delivers and what it needs. Use the order that makes it clearest; the library's own order of problem, solution and result is fine where it fits. Prose or bullets, with no required labels."
+  },
+  "list": {
+   "label": "a list",
+   "labels": false,
+   "technical": false,
+   "keep_template": false,
+   "follow_up": true,
+   "max_claims_per_section": 0,
+   "instruction": "The person wants the items the library has. List every relevant one by its own name, each with a description of what it does and who it helps, in as much detail as the evidence gives and the person needs to tell the items apart. Group related items if there are many."
+  },
+  "comparison": {
+   "label": "a comparison",
+   "labels": false,
+   "technical": false,
+   "keep_template": false,
+   "follow_up": true,
+   "max_claims_per_section": 0,
+   "instruction": "The person wants two or more things compared. Open with one sentence stating the main difference. Then cover the SAME aspects for each option in the same order (for example what it is for, who uses it, how it works, what it delivers, its limits), using only aspects the evidence states, and say plainly where the evidence has nothing on an aspect for one option. Close with when each fits best. Parallel short sections or parallel bullets both work."
+  },
+  "explanation": {
+   "label": "an explanation",
+   "labels": false,
+   "technical": false,
+   "keep_template": false,
+   "follow_up": true,
+   "max_claims_per_section": 0,
+   "instruction": "The person wants to understand how or why something works or what it covers. Answer the question in the first sentence, then explain in the order a reader needs it, as fully as the question calls for. Use the library's own technical terms and explain them briefly where a reader may not know them. Stay on the thing asked about."
+  },
+  "steps": {
+   "label": "steps",
+   "labels": false,
+   "technical": true,
+   "keep_template": false,
+   "follow_up": false,
+   "max_claims_per_section": 0,
+   "instruction": "The person asks how to do something. Give it as ordered steps, one for each step, in the order they happen, each saying what is done and with what. Include only the steps the evidence states; if it covers only some, give those and say which part is not described."
+  },
+  "recommendation": {
+   "label": "a recommendation",
+   "labels": false,
+   "technical": false,
+   "keep_template": false,
+   "follow_up": true,
+   "max_claims_per_section": 0,
+   "instruction": "The person wants advice on what to choose or do. Start with the recommendation and the strongest reason for it. Then give the other reasons the evidence supports, what the choice depends on, and the alternatives with when each fits. Say plainly what the evidence cannot settle."
+  },
+  "summary": {
+   "label": "a summary",
+   "labels": false,
+   "technical": false,
+   "keep_template": false,
+   "follow_up": true,
+   "max_claims_per_section": 0,
+   "instruction": "The person wants an overview. Open with one sentence that gives the whole picture, then organise the rest by theme, with as much detail on each theme as the evidence supports. Keep what is distinct and do not pad."
+  },
+  "multi_part": {
+   "label": "a question with several parts",
+   "labels": false,
+   "technical": false,
+   "keep_template": false,
+   "follow_up": true,
+   "max_claims_per_section": 0,
+   "instruction": "The person asked for several things. Answer each part in the order asked, each under its own heading or in its own paragraph named after the part: {parts}. If the evidence has nothing for a part, say so for that part. Say how the parts fit together only if the evidence supports it."
+  }
+ },
+ "natural_common_rules": "- The FIRST thing in the answer must answer the question asked; do not open with background.\n- Use only what the evidence states. Where several documents agree, say so; where they disagree, say so and cite both; never blend them into one claim.\n- Put what the evidence does not cover in `not_covered` (short phrases), and say it plainly in the answer where it matters; never fill a gap with a guess.\n- Say each thing once, but keep every distinct fact, figure, name, condition and caveat that helps, with its citation.\n- Keep names of products, services, technical terms and use cases exactly as the evidence gives them. Use prose or bullets as the content fits; do not use Challenge / Solution / Outcome labels unless the person asked for them."
 }
-

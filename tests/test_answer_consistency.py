@@ -175,7 +175,7 @@ def _package(items):
     )
 
 
-def test_list_requests_are_not_capped_at_three_sections():
+def test_list_requests_are_not_capped_at_three_sections(legacy_style):
     system, user, ids = build_prompt("list all manufacturing use cases", _package(_evidence(5)), IntentType.USE_CASE_DISCOVERY)
     assert "Maximum 3 sections" not in system
     assert "LIST OF USE CASES" in system and "NO limit on the number of sections" in system
@@ -186,7 +186,7 @@ def test_list_requests_are_not_capped_at_three_sections():
 
 
 @pytest.mark.parametrize("intent", [IntentType.FACTUAL_LOOKUP, IntentType.RECOMMENDATION, IntentType.COMPARISON])
-def test_summary_style_questions_keep_the_short_format(intent):
+def test_summary_style_questions_keep_the_short_format(legacy_style, intent):
     system, user, _ = build_prompt("what is predictive maintenance", _package(_evidence(3)), intent)
     assert "Never exceed 4 sections" in system
     assert "Documents in the evidence" not in user

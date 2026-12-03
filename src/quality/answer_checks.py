@@ -59,6 +59,18 @@ def _use_case_format(text: str) -> Tuple[bool, str]:
     return False, "no section has Challenge, Solution and Outcome"
 
 
+def _headed_items(text: str) -> Tuple[bool, str]:
+    """A list of use cases (natural style): each item has its own '### <name>' heading and a description under it. No fixed labels are required."""
+    sections = re.split(r"(?m)^###\s+", text)[1:]
+    if not sections:
+        return False, "no '### <use case>' headings"
+    for sec in sections:
+        heading, _, body = sec.partition("\n")
+        if words(heading) == 0 or words(body) < 5:
+            return False, f"an item has no description: {heading.strip()[:50]!r}"
+    return True, ""
+
+
 def check_answer(case: Dict[str, Any], outcome: Dict[str, Any]) -> List[Tuple[str, bool, str]]:
     """Return [(check name, passed, detail)] for one case."""
     expect = case.get("expect", {})
@@ -81,8 +93,13 @@ def check_answer(case: Dict[str, Any], outcome: Dict[str, Any]) -> List[Tuple[st
     elif fmt == "chat":
         add("is a conversational reply", outcome.get("intent") == "CHAT", f"intent={outcome.get('intent')}")
     elif fmt == "use_case_list":
-        ok, why = _use_case_format(text)
-        add("use cases as Challenge / Solution / Outcome", ok, why)
+        from src.config import cfg
+        if cfg.ANSWER_STYLE == "legacy":
+            ok, why = _use_case_format(text)
+            add("use cases as Challenge / Solution / Outcome", ok, why)
+        else:
+            ok, why = _headed_items(text)
+            add("use cases as headed items, each described", ok, why)
     elif fmt == "prose":
         add("reads as prose (no headings)", "###" not in text, "has headings")
         add("at least two sentences", len(re.findall(r"[.!?](?:\s|$)", text)) >= 2, "too short")

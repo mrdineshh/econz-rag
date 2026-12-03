@@ -93,6 +93,10 @@ class ContextAdapter:
                     doc_type=item.doc_type,
                     industry=item.industry,
                     content_preview=item.content[:200] if item.content else "",
+                    document_title=item.document_title, source_relative_path=item.source_relative_path, folder=item.folder,
+                    source_start_line=item.source_start_line, source_end_line=item.source_end_line,
+                    page_start=item.page_start, page_end=item.page_end, parent_section=item.parent_section,
+                    also_found_in=list(item.also_found_in),
                 )
             )
 
@@ -121,6 +125,7 @@ class ContextAdapter:
         parts: list[str] = []
         total = 0
 
+        from src.config import cfg
         for category in KNOWLEDGE_CATEGORIES:
             texts = grouped.get(category, [])
             if not texts:
@@ -128,7 +133,18 @@ class ContextAdapter:
             label = category.replace("_", " ").title()
             block = f"## {label}\n" + "\n\n".join(texts)
             if total + len(block) > max_chars:
-                break
+                if cfg.CONTEXT_PACKING != "adaptive":
+                    break                                  # (the earlier rule: the first block that does not fit ends the context)
+                # A block that does not fit whole is not thrown away with everything after it: its texts are taken in order while they
+                # fit, and the later categories still get their turn.
+                kept, used = [], total + len(f"## {label}\n")
+                for text in texts:
+                    if used + len(text) + 2 <= max_chars:
+                        kept.append(text)
+                        used += len(text) + 2
+                if not kept:
+                    continue
+                block = f"## {label}\n" + "\n\n".join(kept)
             parts.append(block)
             total += len(block)
 

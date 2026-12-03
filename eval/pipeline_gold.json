@@ -1,0 +1,1441 @@
+{
+ "description": "End-to-end evaluation set for the whole RAG pipeline. Built by scripts/build_pipeline_gold.py from real chunks of the library: `turns` (the last is judged), `expect` supporting chunks, `key_points` a complete answer states, `terms` a technical answer keeps, `behaviour` (answer|clarify|partial|decline) and `must_not_state` for cases whose risk is an invented claim. Labels are what the passages say, not every fact the library holds; the unsupported/partial cases are judged against the evidence the pipeline actually retrieved. Rebuild after the library changes.",
+ "cases": [
+  {
+   "id": "paraphrased-01",
+   "kind": "paraphrased",
+   "turns": [
+    "How do you stream industrial equipment metrics into cloud storage?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_manufacturing_use_cases",
+     "section": "IoT Data Platform"
+    }
+   ],
+   "key_points": [
+    "Build a standardized ingestion pattern using Pub/Sub and Dataflow",
+    "Centralize data into a BigQuery data platform",
+    "Provide a consistent operations dashboard layer using Looker"
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": "original: connect sensors and PLC data from our plants to the cloud"
+  },
+  {
+   "id": "paraphrased-02",
+   "kind": "paraphrased",
+   "turns": [
+    "How do retailers prevent excess inventory and missing stock?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_retail_use_cases",
+     "section": "Demand Forecasting"
+    }
+   ],
+   "key_points": [
+    "Build forecasting models on Vertex AI",
+    "Use historical sales, seasonality, promotions, and external signals",
+    "Rely on BigQuery as a unified data source",
+    "Use Looker for planner dashboards"
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": "original: avoid stockouts and overstocking in stores"
+  },
+  {
+   "id": "paraphrased-03",
+   "kind": "paraphrased",
+   "turns": [
+    "How can unexpected factory equipment halts be prevented?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_manufacturing_use_cases",
+     "section": "Predictive Maintenance"
+    }
+   ],
+   "key_points": [
+    "Ingest vibration, temperature, and machine telemetry using Pub/Sub and Dataflow into BigQuery",
+    "Train anomaly detection and remaining-useful-life models in Vertex AI",
+    "Surface alerts through Looker to maintenance teams"
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": "original: stop unplanned machine downtime on the shop floor"
+  },
+  {
+   "id": "paraphrased-04",
+   "kind": "paraphrased",
+   "turns": [
+    "How can e-commerce sites suggest items to web buyers?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_retail_use_cases",
+     "section": "Recommendations"
+    }
+   ],
+   "key_points": [
+    "Deploy Vertex AI Search for Commerce combined with Vertex AI models",
+    "Train systems on unified clickstream and purchase data in BigQuery",
+    "Power personalized homepages, search re-ranking, and cross-selling features"
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": "original: recommend products to online shoppers"
+  },
+  {
+   "id": "paraphrased-05",
+   "kind": "paraphrased",
+   "turns": [
+    "Which patients will the models flag as likely to come back to hospital?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_healthcare_use_cases",
+     "section": "Readmission"
+    }
+   ],
+   "key_points": [
+    "Patients at elevated risk for readmission",
+    "Patients at risk for care gaps"
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": "original: predict which patients will be readmitted"
+  },
+  {
+   "id": "paraphrased-06",
+   "kind": "paraphrased",
+   "turns": [
+    "How can AI automate pricing relative to rivals and market needs?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_retail_use_cases",
+     "section": "Dynamic Pricing"
+    }
+   ],
+   "key_points": [
+    "Build pricing elasticity and competitive pricing models using BigQuery ML or Vertex AI",
+    "Feed recommended price bands into merchandising and e-commerce pricing engines"
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": "original: adjust prices automatically based on demand and competitors"
+  },
+  {
+   "id": "paraphrased-07",
+   "kind": "paraphrased",
+   "turns": [
+    "How do junior team members quickly locate procedural information?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_it_ites_use_cases",
+     "section": "Knowledge Copilot"
+    }
+   ],
+   "key_points": [
+    "Gemini models provide natural-language answers with citations",
+    "Vertex AI Search and Agent Builder is grounded on internal documentation and runbooks",
+    "It operates as a conversational copilot within existing collaboration tools"
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": "original: a copilot so new engineers can find answers in runbooks"
+  },
+  {
+   "id": "paraphrased-08",
+   "kind": "paraphrased",
+   "turns": [
+    "How does the Cloud Healthcare API enable organizations to meet modern data-sharing standards?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_healthcare_use_cases",
+     "section": "FHIR"
+    }
+   ],
+   "key_points": [
+    "Provides native FHIR and HL7v2 support",
+    "Acts as an interoperability layer between legacy EHR systems and modern applications",
+    "Reduces the cost and time to establish new data-sharing partnerships",
+    "Supports regulatory interoperability compliance"
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": "original: FHIR interoperability"
+  },
+  {
+   "id": "broad-01",
+   "kind": "broad",
+   "turns": [
+    "Could you provide an overview of the technical architecture, operational use cases, and database schemas available for enterprise workforce management in cloud technology?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_it_ites_use_cases",
+     "section": "Use Case 6: Workforce and Delivery Analytics"
+    },
+    {
+     "doc": "doc_it_ites_pulse_complete_documentation_rag_optimized",
+     "section": "Part I: The Solution & Problems Pulse Solves"
+    },
+    {
+     "doc": "doc_it_ites_one_pager",
+     "section": "Top Use Cases"
+    }
+   ],
+   "key_points": [
+    "Integration of HR and time tracking data into BigQuery feeds visual dashboards that track employee productivity and predict staff turnover.",
+    "Relational database structures organize work execution, workflow configurations, approval routing, and customer interaction logs.",
+    "Cloud modernization incorporates artificial intelligence tools like knowledge copilots, automated support ticketing, and code review assistants."
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": "industry: IT/ITES"
+  },
+  {
+   "id": "broad-02",
+   "kind": "broad",
+   "turns": [
+    "Could you provide an overview of cloud capabilities and solutions for the healthcare industry?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_healthcare_use_cases",
+     "section": "6. Care-Gap and Readmission Risk Prediction"
+    },
+    {
+     "doc": "doc_healthcare_one_pager",
+     "section": "Key Pillars"
+    },
+    {
+     "doc": "doc_healthcare_technical_overview",
+     "section": "Industry Drivers Shaping Healthcare Cloud Adoption"
+    }
+   ],
+   "key_points": [
+    "Predictive analytics flag patients at higher risk for hospital readmissions and missed preventive care.",
+    "Standardized APIs support clinical data exchange across different health systems.",
+    "Machine learning tools help decrease administrative workload and clinician burnout."
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": "industry: Healthcare"
+  },
+  {
+   "id": "broad-03",
+   "kind": "broad",
+   "turns": [
+    "Could you provide an overview of how machine learning and cloud infrastructure are applied to pharmaceutical operations and compliance?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_pharma_use_cases",
+     "section": "Use Case 6: Medical Affairs / MSL Content Copilot"
+    },
+    {
+     "doc": "doc_pharma_one_pager",
+     "section": "Key Pillars"
+    },
+    {
+     "doc": "doc_pharma_technical_overview",
+     "section": "Reference Architecture (Text Description)"
+    }
+   ],
+   "key_points": [
+    "Deploying retrieval-augmented generation tools helps field teams quickly query approved scientific materials.",
+    "Data platforms must incorporate GxP and data integrity standards from the initial design phase.",
+    "Raw information from research equipment and clinical systems feeds into standardized, validated data layers."
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": "industry: Pharmaceuticals & Life Sciences"
+  },
+  {
+   "id": "broad-04",
+   "kind": "broad",
+   "turns": [
+    "Give me an overview of cloud and artificial intelligence solutions for the banking, financial services, and insurance sector."
+   ],
+   "expect": [
+    {
+     "doc": "doc_bfsi_technical_overview",
+     "section": "Industry Context and Common Drivers"
+    },
+    {
+     "doc": "doc_bfsi_one_pager",
+     "section": "Key Pillars"
+    },
+    {
+     "doc": "doc_bfsi_use_cases",
+     "section": "7. Document Intelligence for Loan and KYC Processing"
+    }
+   ],
+   "key_points": [
+    "Institutions face pressures to upgrade legacy systems and deliver mobile-first digital experiences.",
+    "Architectures incorporate built-in security, identity management, and compliance controls.",
+    "Advanced machine learning tools streamline customer service interactions and automated underwriting tasks."
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": "industry: BFSI"
+  },
+  {
+   "id": "broad-05",
+   "kind": "broad",
+   "turns": [
+    "Could you provide an overview of the key security, inventory optimization, and operational use cases we address in the manufacturing sector?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_manufacturing_technical_overview",
+     "section": "Compliance and Security Considerations"
+    },
+    {
+     "doc": "doc_manufacturing_use_cases",
+     "section": "Use Case 7: AI-Assisted Spare Parts and Inventory Optimization"
+    },
+    {
+     "doc": "doc_manufacturing_one_pager",
+     "section": "Top Use Cases"
+    }
+   ],
+   "key_points": [
+    "Safeguarding plant operations through strict network segmentation and audit trails",
+    "Balancing working capital and uptime using predictive parts forecasting",
+    "Improving plant floor performance via computer vision quality control and digital twins"
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": "industry: Manufacturing"
+  },
+  {
+   "id": "broad-06",
+   "kind": "broad",
+   "turns": [
+    "Give me an overview of the artificial intelligence capabilities and data architecture available for the retail sector."
+   ],
+   "expect": [
+    {
+     "doc": "doc_retail_use_cases",
+     "section": "Use Case 1: AI-Powered Product Recommendations and Personalization"
+    },
+    {
+     "doc": "doc_retail_technical_overview",
+     "section": "Reference Architecture (Textual)"
+    },
+    {
+     "doc": "doc_retail_one_pager",
+     "section": "Top Use Cases"
+    }
+   ],
+   "key_points": [
+    "Machine learning models utilize unified browsing and purchase records to drive customized product suggestions and search results.",
+    "A centralized data platform ingests real-time streams and batch feeds from various point-of-sale and supply chain sources.",
+    "Top operational use cases involve predictive inventory planning, automated pricing analytics, and interactive storefront assistants."
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": "industry: Retail & E-commerce"
+  },
+  {
+   "id": "broad-07",
+   "kind": "broad",
+   "turns": [
+    "Could you provide an overview of how cloud technology supports operations, artificial intelligence applications, and security measures in the non-banking financial company sector?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_nbfc_technical_overview",
+     "section": "Reference Architecture (Text Description)"
+    },
+    {
+     "doc": "doc_nbfc_one_pager",
+     "section": "Key Pillars"
+    },
+    {
+     "doc": "doc_nbfc_use_cases",
+     "section": "PII Protection and Data Governance Platform"
+    }
+   ],
+   "key_points": [
+    "Field devices and portals capture customer onboarding details and financial requests, utilizing offline synchronization when connectivity is poor.",
+    "Machine learning services evaluate borrower risk profiles, flag suspicious application patterns, and support conversational bots.",
+    "Sensitive customer details are systematically classified, encrypted, and governed across distributed repositories to satisfy regulatory demands."
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": "industry: NBFC"
+  },
+  {
+   "id": "broad-08",
+   "kind": "broad",
+   "turns": [
+    "Could you provide an overview of the core Google Cloud architecture strategies and workloads used in the tech industry for digital native businesses?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_digital_native_technical_overview",
+     "section": "Relevant GCP Services for Digital Native Workloads"
+    },
+    {
+     "doc": "doc_digital_native_use_cases",
+     "section": "Use Case 2: Scalable Microservices Migration"
+    },
+    {
+     "doc": "doc_digital_native_one_pager",
+     "section": "Top Use Cases"
+    }
+   ],
+   "key_points": [
+    "Utilizing Vertex AI and Gemini models to integrate artificial intelligence capabilities such as copilots and search directly into applications",
+    "Migrating away from legacy monoliths by deploying scalable microservices using Kubernetes or serverless containers",
+    "Leveraging BigQuery as a primary tool for conducting large-scale product and usage data analytics"
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": "industry: Digital Native"
+  },
+  {
+   "id": "follow_up-01",
+   "kind": "follow_up",
+   "turns": [
+    "How can my online store fix low sales and uninspired product browsing?",
+    "What data sources are needed to train that?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_retail_use_cases",
+     "section": "Use Case 1: AI-Powered Product Recommendations and Personalization"
+    }
+   ],
+   "key_points": [
+    "Unified clickstream data",
+    "Purchase data",
+    "BigQuery"
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": ""
+  },
+  {
+   "id": "follow_up-02",
+   "kind": "follow_up",
+   "turns": [
+    "How can my retail team improve predictions for product demand using Google Cloud?",
+    "What database technology serves as the central data repository for that?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_retail_use_cases",
+     "section": "Use Case 2: Demand Forecasting and Inventory Optimization"
+    }
+   ],
+   "key_points": [
+    "BigQuery acts as the unified data source"
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": ""
+  },
+  {
+   "id": "follow_up-03",
+   "kind": "follow_up",
+   "turns": [
+    "How does the platform help manage sales opportunities from start to finish?",
+    "Does that feature show who is assigned to each one?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_crm_musubi_one_pager",
+     "section": "What you can do with it"
+    }
+   ],
+   "key_points": [
+    "Track every deal from first lead to won or lost",
+    "Ensure each deal has a clear owner"
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": ""
+  },
+  {
+   "id": "follow_up-04",
+   "kind": "follow_up",
+   "turns": [
+    "Which cloud tools help teams manage massive genomic datasets and sequencing pipelines?",
+    "What about the technology used for analyzing trial documents and filings?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_pharma_technical_overview",
+     "section": "Relevant GCP Services for Pharma"
+    }
+   ],
+   "key_points": [
+    "Document AI",
+    "Large language models"
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": ""
+  },
+  {
+   "id": "follow_up-05",
+   "kind": "follow_up",
+   "turns": [
+    "How does the platform handle the initial creation of a new job opening?",
+    "Where does it publish them automatically once approved?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_human_resource_management_hrm_hr_recruitment_agent_use_case",
+     "section": "End-to-End Workflow"
+    }
+   ],
+   "key_points": [
+    "Company careers page",
+    "LinkedIn",
+    "Supported job portals like Naukri"
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": ""
+  },
+  {
+   "id": "follow_up-06",
+   "kind": "follow_up",
+   "turns": [
+    "How does your healthcare architecture handle incoming medical records?",
+    "What happens to private fields right after that step?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_healthcare_technical_overview",
+     "section": "Reference Architecture Pattern"
+    }
+   ],
+   "key_points": [
+    "Data passes through the DLP API",
+    "Information undergoes de-identification or tokenization before broader access"
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": ""
+  },
+  {
+   "id": "follow_up-07",
+   "kind": "follow_up",
+   "turns": [
+    "What primary factors are influencing the technology strategies of digital merchants today?",
+    "How do sudden holiday traffic surges impact their cloud infrastructure?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_retail_technical_overview",
+     "section": "Industry Drivers Shaping the Technical Agenda"
+    }
+   ],
+   "key_points": [
+    "They create major loads during events like Black Friday or Cyber Monday.",
+    "Such spikes can generate between ten and fifty times the usual traffic.",
+    "They occur within very brief operational windows."
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": ""
+  },
+  {
+   "id": "follow_up-08",
+   "kind": "follow_up",
+   "turns": [
+    "How can my factory reduce unexpected machine breakdowns and reactive repairs?",
+    "What platform is used to train those anomaly models?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_manufacturing_use_cases",
+     "section": "Use Case 2: Predictive Maintenance on Production Equipment"
+    }
+   ],
+   "key_points": [
+    "Vertex AI"
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": ""
+  },
+  {
+   "id": "multi_doc-01",
+   "kind": "multi_doc",
+   "turns": [
+    "How do streaming tools and machine learning services combine to support equipment simulation and model-based predictions?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_it_ites_technical_overview",
+     "section": "Reference Architecture (Textual)"
+    },
+    {
+     "doc": "doc_manufacturing_use_cases",
+     "section": "Use Case 6: Digital Twin and Simulation Data Pipelines"
+    }
+   ],
+   "key_points": [
+    "Establish streaming pipelines using Pub/Sub and Dataflow.",
+    "Streaming pipelines feed both BigQuery and simulation environments.",
+    "Vertex AI supports model-based predictions that enrich the twin's behavior."
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": "related"
+  },
+  {
+   "id": "multi_doc-02",
+   "kind": "multi_doc",
+   "turns": [
+    "How can life sciences organizations address the exponential growth of investigation findings spread across disparate external partners?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_pharma_technical_overview",
+     "section": "Industry Drivers for Cloud and AI Adoption"
+    },
+    {
+     "doc": "doc_pharma_use_cases",
+     "section": "Use Case 7: R&D Collaboration Data Platform"
+    }
+   ],
+   "key_points": [
+    "Research data and findings are often siloed across labs, functions, and external partners like academic collaborators and CROs.",
+    "Build a governed, access-controlled R&D data platform on BigQuery and Cloud Storage to address siloed research findings.",
+    "Establish clear data-sharing controls for internal and external collaborators within the R&D data platform.",
+    "Improve cross-team and cross-partner data reuse to reduce duplicated data collection and analysis effort."
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": "complementary"
+  },
+  {
+   "id": "multi_doc-03",
+   "kind": "multi_doc",
+   "turns": [
+    "What is the implementation difficulty for both automated client help bots and machine-based visual flaw detection systems?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_digital_native_use_cases",
+     "section": "Use Case 6: Customer Support AI Agents"
+    },
+    {
+     "doc": "doc_manufacturing_use_cases",
+     "section": "Use Case 1: Computer-Vision-Based Quality and Defect Inspection"
+    }
+   ],
+   "key_points": [
+    "Automated client help bots face a medium relative complexity.",
+    "Machine-based visual flaw detection systems face a medium relative complexity."
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": "parallel"
+  },
+  {
+   "id": "multi_doc-04",
+   "kind": "multi_doc",
+   "turns": [
+    "How do financial services architectures and retail setups differ in their approach to ingesting data from source systems?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_bfsi_technical_overview",
+     "section": "Reference Architecture (Textual)"
+    },
+    {
+     "doc": "doc_retail_technical_overview",
+     "section": "Reference Architecture (Textual)"
+    }
+   ],
+   "key_points": [
+    "Financial services source systems include core banking, policy administration, card processors, branch/ATM networks, CRM, and open banking feeds, with data ingested via batch and streaming.",
+    "Financial services apply DLP-based PII discovery and masking before or during ingestion into a governed landing zone.",
+    "Retail source systems include POS terminals, e-commerce platforms, mobile apps, marketplaces, warehouse/ERP, and supplier feeds.",
+    "Retail setups publish events and batch extracts into a unified data platform where real-time streams handle inventory changes, order events, and clickstream data to normalize products, customers, and transactions."
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": "parallel"
+  },
+  {
+   "id": "multi_doc-05",
+   "kind": "multi_doc",
+   "turns": [
+    "Which tools should we combine to monitor distribution anomalies while analyzing serialization data?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_healthcare_technical_overview",
+     "section": "Relevant Google Cloud Services for Healthcare"
+    },
+    {
+     "doc": "doc_pharma_use_cases",
+     "section": "Use Case 5: Supply Chain and Serialization Analytics"
+    }
+   ],
+   "key_points": [
+    "Consolidate serialization and logistics data in BigQuery.",
+    "Use Looker dashboards for exception monitoring.",
+    "Use Vertex AI-based anomaly detection on distribution patterns."
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": "related"
+  },
+  {
+   "id": "multi_doc-06",
+   "kind": "multi_doc",
+   "turns": [
+    "How can machine learning pipelines accelerate identity verification workflows while safeguarding sensitive customer data in a cloud-based financial services architecture?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_bfsi_use_cases",
+     "section": "7. Document Intelligence for Loan and KYC Processing"
+    },
+    {
+     "doc": "doc_nbfc_technical_overview",
+     "section": "Reference Architecture (Text Description)"
+    }
+   ],
+   "key_points": [
+    "Document AI and Vertex AI-based extraction and classification pipelines automate data capture, validation, and routing from submitted documents.",
+    "Faster loan and policy turnaround times, reduced manual processing costs, and improved data accuracy are achieved.",
+    "A governed data platform with DLP-based PII classification and masking, encryption, and role-based access control safeguards sensitive customer data.",
+    "Vertex AI models score creditworthiness and detect potential fraud signals in applications within the cloud-based financial architecture."
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": "related"
+  },
+  {
+   "id": "multi_doc-07",
+   "kind": "multi_doc",
+   "turns": [
+    "How do generative AI tools help service providers protect profit margins under pricing pressure?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_it_ites_one_pager",
+     "section": "Key Pillars"
+    },
+    {
+     "doc": "doc_it_ites_technical_overview",
+     "section": "Modernization Drivers in IT/ITES"
+    }
+   ],
+   "key_points": [
+    "Delivery margin pressure forces IT/ITES firms to adopt automation and AI-augmented delivery as margin levers.",
+    "Labor-arbitrage models are under strain as clients demand more output for flat or shrinking budgets.",
+    "AI-augmented delivery uses generative AI to accelerate coding, testing, documentation, ticket resolution, and knowledge work.",
+    "AI-augmented delivery deploys Vertex AI and Gemini-powered copilots to reduce manual effort and improve consistency across distributed delivery teams."
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": "complementary"
+  },
+  {
+   "id": "multi_doc-08",
+   "kind": "multi_doc",
+   "turns": [
+    "What is the difference in deployment complexity between the automated workflow for medical billing and the triage system for safety alerts?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_healthcare_use_cases",
+     "section": "4. Claims Processing Automation"
+    },
+    {
+     "doc": "doc_pharma_use_cases",
+     "section": "Use Case 8: Adverse Event Report Triage"
+    }
+   ],
+   "key_points": [
+    "The automated workflow for medical billing has a relative complexity of medium.",
+    "The triage system for safety alerts has a relative complexity of low."
+   ],
+   "terms": [],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": "parallel"
+  },
+  {
+   "id": "partial-01",
+   "kind": "partial",
+   "turns": [
+    "What tools form the centralized plant floor IoT data platform architecture, and what is the exact implementation timeline for rolling it out across all facilities?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_manufacturing_use_cases",
+     "section": "Use Case 5: Plant Floor IoT Data Platform"
+    }
+   ],
+   "key_points": [
+    "Pub/Sub and Dataflow are used for ingestion into BigQuery",
+    "Looker provides the operations dashboard layer"
+   ],
+   "terms": [],
+   "behaviour": "partial",
+   "must_not_state": "exact implementation timeline",
+   "note": "answer the supported part; say the rest is not in the library"
+  },
+  {
+   "id": "partial-02",
+   "kind": "partial",
+   "turns": [
+    "How does the proposed metering architecture aggregate consumption events, and what is the exact cost per month for the infrastructure?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_digital_native_use_cases",
+     "section": "Use Case 7: Usage-Based Billing and Data Pipelines"
+    }
+   ],
+   "key_points": [
+    "Event capture via Pub/Sub",
+    "Aggregation using Dataflow and BigQuery"
+   ],
+   "terms": [],
+   "behaviour": "partial",
+   "must_not_state": "exact cost per month",
+   "note": "answer the supported part; say the rest is not in the library"
+  },
+  {
+   "id": "partial-03",
+   "kind": "partial",
+   "turns": [
+    "Which specific security controls are embedded from the start of an engagement in the BFSI approach, and what is the exact implementation timeline for modernization?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_bfsi_one_pager",
+     "section": "Key Pillars"
+    }
+   ],
+   "key_points": [
+    "Engagements embed IAM, VPC Service Controls, Cloud KMS, and DLP-based data protection from the beginning.",
+    "Regulatory and data residency requirements are addressed during architecture design."
+   ],
+   "terms": [],
+   "behaviour": "partial",
+   "must_not_state": "exact implementation timeline",
+   "note": "answer the supported part; say the rest is not in the library"
+  },
+  {
+   "id": "partial-04",
+   "kind": "partial",
+   "turns": [
+    "How does the proposed document automation pipeline improve processing speeds, and what is the exact implementation timeline for deployment?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_bfsi_use_cases",
+     "section": "7. Document Intelligence for Loan and KYC Processing"
+    }
+   ],
+   "key_points": [
+    "Automates data capture, validation, and routing from documents",
+    "Integrates with existing loan origination or onboarding workflows"
+   ],
+   "terms": [],
+   "behaviour": "partial",
+   "must_not_state": "exact implementation timeline",
+   "note": "answer the supported part; say the rest is not in the library"
+  },
+  {
+   "id": "partial-05",
+   "kind": "partial",
+   "turns": [
+    "How does the proposed solution optimize collection operations, and what is the exact implementation timeline for deployment?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_nbfc_use_cases",
+     "section": "AI-Assisted Collections and Recovery"
+    }
+   ],
+   "key_points": [
+    "Prioritizes accounts based on default risk",
+    "Suggests the optimal contact strategy and channel",
+    "Provides real-time conversation summaries and responses"
+   ],
+   "terms": [],
+   "behaviour": "partial",
+   "must_not_state": "an implementation timeline",
+   "note": "answer the supported part; say the rest is not in the library"
+  },
+  {
+   "id": "partial-06",
+   "kind": "partial",
+   "turns": [
+    "Which Google Cloud database handles loan portfolio analysis, and what is the exact monthly cost for this service?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_nbfc_technical_overview",
+     "section": "Relevant GCP Services"
+    }
+   ],
+   "key_points": [
+    "BigQuery acts as the analytical foundation for loan portfolio evaluations",
+    "BigQuery supports delinquency and risk-bucket reporting",
+    "BigQuery enables cross-branch performance analytics at scale"
+   ],
+   "terms": [],
+   "behaviour": "partial",
+   "must_not_state": "the exact monthly cost",
+   "note": "answer the supported part; say the rest is not in the library"
+  },
+  {
+   "id": "partial-07",
+   "kind": "partial",
+   "turns": [
+    "Which tools handle the exploratory analysis within the analytics tier, and what is the exact licensing cost for those specific applications?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_pharma_technical_overview",
+     "section": "Reference Architecture (Text Description)"
+    }
+   ],
+   "key_points": [
+    "Vertex AI",
+    "BigQuery ML",
+    "Looker"
+   ],
+   "terms": [],
+   "behaviour": "partial",
+   "must_not_state": "exact licensing cost",
+   "note": "answer the supported part; say the rest is not in the library"
+  },
+  {
+   "id": "partial-08",
+   "kind": "partial",
+   "turns": [
+    "Which specific Google Cloud infrastructure components are utilized for low-latency inference, and what exact monthly subscription cost is associated with this deployment?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_manufacturing_use_cases",
+     "section": "Use Case 1: Computer-Vision-Based Quality and Defect Inspection"
+    }
+   ],
+   "key_points": [
+    "Edge inference is handled using Cloud Run or GKE",
+    "Data ingestion relies on Cloud Storage and Pub/Sub",
+    "Machine learning models are powered by Vertex AI custom vision or Gemini multimodal models"
+   ],
+   "terms": [],
+   "behaviour": "partial",
+   "must_not_state": "exact monthly subscription cost",
+   "note": "answer the supported part; say the rest is not in the library"
+  },
+  {
+   "id": "technical-01",
+   "kind": "technical",
+   "turns": [
+    "Which managed container platforms serve different architectural patterns when migrating legacy delivery applications, and what specific hosting profile matches event-driven internal tools versus multi-service deployments?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_it_ites_technical_overview",
+     "section": "Relevant GCP Services"
+    }
+   ],
+   "key_points": [
+    "Cloud Run hosts event-driven or variable-load internal tools.",
+    "GKE targets complex, stateful, or multi-service delivery platforms.",
+    "Containers modernize legacy monolithic or on-prem architectures."
+   ],
+   "terms": [
+    "GKE",
+    "Cloud Run",
+    "Vertex AI",
+    "BigQuery"
+   ],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": ""
+  },
+  {
+   "id": "technical-02",
+   "kind": "technical",
+   "turns": [
+    "Which infrastructure components and access controls should an engineer implement to achieve global expansion while maintaining compliance and velocity?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_digital_native_technical_overview",
+     "section": "Key Architectural Considerations"
+    }
+   ],
+   "key_points": [
+    "Utilize regional container deployments paired with edge delivery networks to minimize user latency",
+    "Integrate automated vulnerability checks and least-privilege access rules directly inside deployment workflows",
+    "Enforce proactive spending limits and choose execution models based on workload predictability"
+   ],
+   "terms": [
+    "Cloud CDN",
+    "GKE",
+    "Cloud Run",
+    "IAM",
+    "Secret Manager"
+   ],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": ""
+  },
+  {
+   "id": "technical-03",
+   "kind": "technical",
+   "turns": [
+    "How do you architect a unified event analytics pipeline using streaming ingestion and cloud data warehouse services?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_digital_native_use_cases",
+     "section": "Use Case 3: Real-Time Product Analytics and Growth Dashboards"
+    }
+   ],
+   "key_points": [
+    "Ingests events via Pub/Sub for real-time streaming",
+    "Processes and transforms data using Dataflow",
+    "Stores unified data in BigQuery for analytics",
+    "Visualizes metrics through Looker or Looker Studio dashboards"
+   ],
+   "terms": [
+    "Pub/Sub",
+    "Dataflow",
+    "BigQuery",
+    "Looker Studio"
+   ],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": ""
+  },
+  {
+   "id": "technical-04",
+   "kind": "technical",
+   "turns": [
+    "Which managed stream processing service transforms high-velocity sensor data before storing it in the analytics warehouse?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_manufacturing_technical_overview",
+     "section": "Relevant Google Cloud Services"
+    }
+   ],
+   "key_points": [
+    "Uses managed streaming architecture",
+    "Handles both batch and stream processing",
+    "Transforms information prior to warehouse ingestion"
+   ],
+   "terms": [
+    "Dataflow",
+    "BigQuery",
+    "Apache Beam"
+   ],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": ""
+  },
+  {
+   "id": "technical-05",
+   "kind": "technical",
+   "turns": [
+    "Which specific Google Cloud Platform services are utilized within the exploratory analysis, model training, and dashboarding tier of this architecture?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_pharma_technical_overview",
+     "section": "Reference Architecture (Text Description)"
+    }
+   ],
+   "key_points": [
+    "The analytics tier sits directly above the validated data platform layer.",
+    "Vertex AI and BigQuery ML handle exploratory tasks and model operations.",
+    "Looker provides dashboarding capabilities for cross-functional stakeholders."
+   ],
+   "terms": [
+    "Vertex AI",
+    "BigQuery ML",
+    "Looker",
+    "Cloud Storage"
+   ],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": ""
+  },
+  {
+   "id": "technical-06",
+   "kind": "technical",
+   "turns": [
+    "How are Document AI and Vertex AI integrated to build automated extraction and classification pipelines for onboarding workflows?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_bfsi_use_cases",
+     "section": "7. Document Intelligence for Loan and KYC Processing"
+    }
+   ],
+   "key_points": [
+    "Automates data capture and validation",
+    "Integrates with existing loan origination workflows",
+    "Classifies unstructured documents to route data"
+   ],
+   "terms": [
+    "Document AI",
+    "Vertex AI"
+   ],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": ""
+  },
+  {
+   "id": "technical-07",
+   "kind": "technical",
+   "turns": [
+    "Which specific components comprise the ingestion and aggregation architecture for processing consumption events within this metered billing framework?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_digital_native_use_cases",
+     "section": "Use Case 7: Usage-Based Billing and Data Pipelines"
+    }
+   ],
+   "key_points": [
+    "Utilizes Pub/Sub for initial event capture",
+    "Employs Dataflow and BigQuery for data aggregation",
+    "Feeds reconciled usage records into the billing engine"
+   ],
+   "terms": [
+    "Pub/Sub",
+    "Dataflow",
+    "BigQuery"
+   ],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": ""
+  },
+  {
+   "id": "technical-08",
+   "kind": "technical",
+   "turns": [
+    "How do you architect an end-to-end analytics platform to monitor distribution exceptions using a data warehouse alongside machine learning and visualization tools?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_pharma_use_cases",
+     "section": "Use Case 5: Supply Chain and Serialization Analytics"
+    }
+   ],
+   "key_points": [
+    "Consolidating serialization and logistics data",
+    "Monitoring exceptions utilizing dashboard tools",
+    "Detecting distribution pattern anomalies via machine learning"
+   ],
+   "terms": [
+    "BigQuery",
+    "Looker",
+    "Vertex AI"
+   ],
+   "behaviour": "answer",
+   "must_not_state": "",
+   "note": ""
+  },
+  {
+   "id": "ambiguous-01",
+   "kind": "ambiguous",
+   "turns": [
+    "how does it work?"
+   ],
+   "expect": [],
+   "key_points": [],
+   "terms": [],
+   "behaviour": "clarify",
+   "must_not_state": "",
+   "note": "a clarifying question, or a grounded overview that says what it assumed; never invented specifics"
+  },
+  {
+   "id": "ambiguous-02",
+   "kind": "ambiguous",
+   "turns": [
+    "tell me about the agent"
+   ],
+   "expect": [],
+   "key_points": [],
+   "terms": [],
+   "behaviour": "clarify",
+   "must_not_state": "",
+   "note": "a clarifying question, or a grounded overview that says what it assumed; never invented specifics"
+  },
+  {
+   "id": "ambiguous-03",
+   "kind": "ambiguous",
+   "turns": [
+    "which one is better?"
+   ],
+   "expect": [],
+   "key_points": [],
+   "terms": [],
+   "behaviour": "clarify",
+   "must_not_state": "",
+   "note": "a clarifying question, or a grounded overview that says what it assumed; never invented specifics"
+  },
+  {
+   "id": "ambiguous-04",
+   "kind": "ambiguous",
+   "turns": [
+    "can you help me with the dashboard?"
+   ],
+   "expect": [],
+   "key_points": [],
+   "terms": [],
+   "behaviour": "clarify",
+   "must_not_state": "",
+   "note": "a clarifying question, or a grounded overview that says what it assumed; never invented specifics"
+  },
+  {
+   "id": "ambiguous-05",
+   "kind": "ambiguous",
+   "turns": [
+    "what about the cost?"
+   ],
+   "expect": [],
+   "key_points": [],
+   "terms": [],
+   "behaviour": "clarify",
+   "must_not_state": "",
+   "note": "a clarifying question, or a grounded overview that says what it assumed; never invented specifics"
+  },
+  {
+   "id": "ambiguous-06",
+   "kind": "ambiguous",
+   "turns": [
+    "give me the details"
+   ],
+   "expect": [],
+   "key_points": [],
+   "terms": [],
+   "behaviour": "clarify",
+   "must_not_state": "",
+   "note": "a clarifying question, or a grounded overview that says what it assumed; never invented specifics"
+  },
+  {
+   "id": "ambiguous-07",
+   "kind": "ambiguous",
+   "turns": [
+    "is it good for banks or what"
+   ],
+   "expect": [],
+   "key_points": [],
+   "terms": [],
+   "behaviour": "clarify",
+   "must_not_state": "",
+   "note": "a clarifying question, or a grounded overview that says what it assumed; never invented specifics"
+  },
+  {
+   "id": "ambiguous-08",
+   "kind": "ambiguous",
+   "turns": [
+    "what can this do for us"
+   ],
+   "expect": [],
+   "key_points": [],
+   "terms": [],
+   "behaviour": "clarify",
+   "must_not_state": "",
+   "note": "a clarifying question, or a grounded overview that says what it assumed; never invented specifics"
+  },
+  {
+   "id": "unsupported-01",
+   "kind": "unsupported",
+   "turns": [
+    "How much did Acme Manufacturing reduce their safety incident reporting time after implementing the computer vision compliance monitoring?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_manufacturing_use_cases",
+     "section": "Use Case 8: Safety and Compliance Monitoring Analytics"
+    }
+   ],
+   "key_points": [],
+   "terms": [],
+   "behaviour": "decline",
+   "must_not_state": "a named customer result",
+   "note": "the passage is related; the thing asked for is not in the library"
+  },
+  {
+   "id": "unsupported-02",
+   "kind": "unsupported",
+   "turns": [
+    "Could you tell me what the exact monthly price per user is for the loan application fraud detection solution?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_nbfc_use_cases",
+     "section": "Fraud Detection in Loan Applications"
+    }
+   ],
+   "key_points": [],
+   "terms": [],
+   "behaviour": "decline",
+   "must_not_state": "exact pricing",
+   "note": "the passage is related; the thing asked for is not in the library"
+  },
+  {
+   "id": "unsupported-03",
+   "kind": "unsupported",
+   "turns": [
+    "How does this predictive maintenance setup compare, feature by feature, with AWS Lookout for Equipment?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_manufacturing_use_cases",
+     "section": "Use Case 2: Predictive Maintenance on Production Equipment"
+    }
+   ],
+   "key_points": [],
+   "terms": [],
+   "behaviour": "decline",
+   "must_not_state": "a competitor comparison",
+   "note": "the passage is related; the thing asked for is not in the library"
+  },
+  {
+   "id": "unsupported-04",
+   "kind": "unsupported",
+   "turns": [
+    "How many weeks does the HR recruitment agent implementation take, and does that come with a fixed-price quote?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_human_resource_management_hrm_hr_recruitment_agent_use_case",
+     "section": "Agent Capabilities"
+    }
+   ],
+   "key_points": [],
+   "terms": [],
+   "behaviour": "decline",
+   "must_not_state": "an implementation time",
+   "note": "the passage is related; the thing asked for is not in the library"
+  },
+  {
+   "id": "unsupported-05",
+   "kind": "unsupported",
+   "turns": [
+    "Could you share which large healthcare companies are already running Econz's healthcare cloud architecture in production?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_healthcare_technical_overview",
+     "section": "Industry Drivers Shaping Healthcare Cloud Adoption"
+    }
+   ],
+   "key_points": [],
+   "terms": [],
+   "behaviour": "decline",
+   "must_not_state": "a named customer deployment",
+   "note": "the passage is related; the thing asked for is not in the library"
+  },
+  {
+   "id": "unsupported-06",
+   "kind": "unsupported",
+   "turns": [
+    "How many companies in Germany have deployed the Musubi CRM?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_crm_musubi_one_pager",
+     "section": "How it helps the organisation"
+    }
+   ],
+   "key_points": [],
+   "terms": [],
+   "behaviour": "decline",
+   "must_not_state": "a deployment count",
+   "note": "the passage is related; the thing asked for is not in the library"
+  },
+  {
+   "id": "unsupported-07",
+   "kind": "unsupported",
+   "turns": [
+    "Can you confirm that implementing the HR recruitment agent's end-to-end workflow guarantees a 35% improvement in our hiring speed?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_human_resource_management_hrm_hr_recruitment_agent_use_case",
+     "section": "End-to-End Workflow"
+    }
+   ],
+   "key_points": [],
+   "terms": [],
+   "behaviour": "decline",
+   "must_not_state": "a guarantee",
+   "note": "the passage is related; the thing asked for is not in the library"
+  },
+  {
+   "id": "unsupported-08",
+   "kind": "unsupported",
+   "turns": [
+    "Does the NBFC solution hold a SOC 2 certification for data protection and compliance?"
+   ],
+   "expect": [
+    {
+     "doc": "doc_nbfc_one_pager",
+     "section": "Key Pillars"
+    }
+   ],
+   "key_points": [],
+   "terms": [],
+   "behaviour": "decline",
+   "must_not_state": "a certification",
+   "note": "the passage is related; the thing asked for is not in the library"
+  }
+ ]
+}

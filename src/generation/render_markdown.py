@@ -2,6 +2,10 @@
 src/generation/render_markdown.py
 
 Chat-style markdown for a validated grounded answer (no network, no server imports).
+
+Two renderings, by ANSWER_STYLE. natural (the default): each section is shown as its writer meant it (a prose paragraph or a list), under a heading
+only when the heading says something, with the statements in the order they were written, and a numbered marker after a statement when
+ANSWER_INLINE_CITATIONS is on. legacy: every statement is a bullet, and Challenge / Solution / Outcome lines are merged and put in that order.
 """
 from __future__ import annotations
 
@@ -47,7 +51,112 @@ def _split_packed(text: str):
     return [_DOUBLE_LABEL_RE.sub("", p.strip()) for p in _PACKED_LABEL_RE.split(text) if p.strip()]
 
 
-def render_sections_markdown(grounded) -> str:
+_GENERIC_HEADINGS = frozenset({"response", "answer", "overview", "summary", "answer summary"})
+
+
+def citation_index(grounded, evidence_items=None):
+    """
+    The sources an answer rests on, numbered by the order in which the answer first cites them, one number per DOCUMENT:
+    ({document_id: n}, [{"n", "document_id", "title", "source_path", "folder", "sections", "chunk_ids", "lines", "pages"}]). A statement that no longer
+    counts (UNSUPPORTED) cites nothing. Nothing here changes the answer: it is what the markers and the response's provenance are built from.
+    """
+    by_chunk = {i.chunk_id: i for i in (evidence_items or [])}
+    numbers: dict = {}
+    sources: list = []
+    for section in getattr(grounded, "sections", None) or []:
+        for claim in section.claims:
+            if getattr(claim.level, "value", claim.level) == "UNSUPPORTED":
+                continue
+            for chunk_id in claim.chunk_ids or []:
+                item = by_chunk.get(chunk_id)
+                if item is None:
+                    continue
+                if item.document_id not in numbers:
+                    numbers[item.document_id] = len(numbers) + 1
+                    path = getattr(item, "source_relative_path", "") or ""
+                    sources.append({"n": numbers[item.document_id], "document_id": item.document_id, "title": item.document_title or item.document_id,
+                                    "source_path": path, "folder": path.replace("\\", "/").rsplit("/", 1)[0] if "/" in path.replace("\\", "/") else "",
+                                    "sections": [], "chunk_ids": [], "lines": [], "pages": []})
+                source = sources[numbers[item.document_id] - 1]
+                name = (item.section_heading_original or item.section or "").strip()
+                if name and name not in source["sections"]:
+                    source["sections"].append(name)
+                if chunk_id not in source["chunk_ids"]:
+                    source["chunk_ids"].append(chunk_id)
+                    if getattr(item, "source_start_line", None) is not None:
+                        source["lines"].append([item.source_start_line, getattr(item, "source_end_line", None)])
+                    if getattr(item, "page_start", None) is not None:
+                        source["pages"].append([item.page_start, getattr(item, "page_end", None)])
+    return numbers, sources
+
+
+def _marker(claim, numbers: dict, by_chunk: dict) -> str:
+    docs = []
+    for chunk_id in claim.chunk_ids or []:
+        item = by_chunk.get(chunk_id)
+        if item is not None and numbers.get(item.document_id) and numbers[item.document_id] not in docs:
+            docs.append(numbers[item.document_id])
+    return "".join(f"[{n}]" for n in sorted(docs))
+
+
+def _render_natural(grounded, evidence_items=None, inline_citations: bool = False) -> str:
+    from src.config import cfg
+
+    generated = is_generated_use_case(grounded)
+    sections = [s for s in grounded.sections if s.claims]
+    all_levels = [getattr(c.level, "value", c.level) for s in sections for c in s.claims]
+    drop_unsupported = (not generated) and any(l != "UNSUPPORTED" for l in all_levels)
+    numbers, _ = citation_index(grounded, evidence_items) if inline_citations else ({}, [])
+    by_chunk = {i.chunk_id: i for i in (evidence_items or [])}
+    shows_reasoning = False
+
+    blocks = []
+    for sec in sections:
+        shown = []                                     # (text, level, claim)
+        for claim in sec.claims:
+            level = getattr(claim.level, "value", claim.level)
+            if level == "UNSUPPORTED" and drop_unsupported:
+                continue
+            shown.append((claim.text.strip(), level, claim))
+        if not shown:
+            continue
+        shows_reasoning = shows_reasoning or any(level == "DERIVED" for _, level, _ in shown)
+        heading = (sec.label or "").strip()
+        show_heading = bool(heading) and not (len(sections) == 1 and heading.lower() in _GENERIC_HEADINGS)
+
+        def with_marker(text: str, claim) -> str:
+            return f"{text} {_marker(claim, numbers, by_chunk)}".rstrip() if numbers else text
+
+        if (getattr(sec, "style", "bullets") or "bullets") == "paragraph":
+            body = " ".join(with_marker(text, claim) for text, _, claim in shown)
+        else:
+            lines = []
+            for text, _, claim in shown:
+                m = _LEAD_LABEL_RE.match(text)
+                text = with_marker(text, claim)
+                lines.append(f"- **{m.group(1)}:** {text[m.end():].strip()}" if m else f"- {text}")
+            body = "\n".join(lines)
+        blocks.append(f"### {heading}\n{body}" if show_heading else body)
+    if blocks and shows_reasoning and not generated:
+        blocks.append(f"*{cfg.EXPLANATORY_NOTE}*")
+    follow_up = (getattr(grounded, "follow_up", "") or "").strip()
+    if follow_up and blocks:
+        blocks.append(follow_up)
+    return "\n\n".join(blocks).strip()
+
+
+def render_sections_markdown(grounded, evidence_items=None, inline_citations=None) -> str:
+    """
+    The answer as markdown. `evidence_items` (the retrieved chunks) lets citations be numbered; `inline_citations` overrides ANSWER_INLINE_CITATIONS.
+    """
+    from src.config import cfg
+    if cfg.ANSWER_STYLE != "legacy":
+        inline = cfg.ANSWER_INLINE_CITATIONS if inline_citations is None else inline_citations
+        return _render_natural(grounded, evidence_items, bool(inline and evidence_items))
+    return _render_legacy(grounded)
+
+
+def _render_legacy(grounded) -> str:
     """
     Every answer is shown in one layout: a bold heading per section (the use case or topic) over
     bullet points, with Challenge, Solution (then How it works, What it takes), Outcome (then In
@@ -128,7 +237,9 @@ def is_generated_use_case(grounded) -> bool:
     support = getattr(grounded, "library_support", None)
     if support is not None:
         from src.config import cfg
-        return support < cfg.LIBRARY_SUPPORT_MIN
+        # A natural answer's claims are each verified (an unbacked one is dropped), so only an answer that is mostly not from the library is "composed";
+        # the legacy floor was set for the word-overlap measure.
+        return support < (cfg.LIBRARY_SUPPORT_MIN if cfg.ANSWER_STYLE == "legacy" else cfg.LIBRARY_SUPPORT_MIN_NATURAL)
     # An answer with no measurement (stored before it existed) falls back to the old rule.
     levels = [getattr(c.level, "value", c.level) for s in (grounded.sections or []) for c in s.claims]
     return bool(levels) and levels.count("DERIVED") / len(levels) >= 0.5

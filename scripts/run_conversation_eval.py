@@ -139,7 +139,16 @@ def case_environment(case: dict):
     saved = {k: os.environ.get(k) for k in ("DATABASE_URL", "REVIEW_GUIDANCE")}
     folder = tempfile.mkdtemp(prefix="econz-eval-")
     try:
-        os.environ["DATABASE_URL"] = f"sqlite:///{Path(folder) / 'review_setup.db'}"
+        # A run against a local library (a sqlite copy, as scripts/run_local_preview.py makes) keeps its chunks: the throwaway database starts as a COPY of it,
+        # so the retrieval of the case finds the library and only the reviews are the case's own. (An empty database made these cases crash with "no such
+        # table: chunks" whenever the library was not on the machine's default database.)
+        current = saved.get("DATABASE_URL") or ""
+        source = Path(current[len("sqlite:///"):]) if current.startswith("sqlite:///") else None
+        target = Path(folder) / "review_setup.db"
+        if source is not None and source.is_file():
+            import shutil as _shutil
+            _shutil.copyfile(source, target)
+        os.environ["DATABASE_URL"] = f"sqlite:///{target}"
         os.environ["REVIEW_GUIDANCE"] = "true"
         from src.storage import review_store
         from src.storage.chat_store import init_chat_tables

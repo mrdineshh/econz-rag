@@ -54,6 +54,15 @@ def _no_real_model(monkeypatch, request):
     if request.node.get_closest_marker("allow_real_model"):
         return
     import src.utils.gemini_client as gc
+    # Claim verification by meaning needs the embedding service; tests of it pass a fake embedder. Everything else measures by wording.
+    monkeypatch.setenv("CLAIM_VERIFY_SEMANTIC", "false")
+    monkeypatch.setenv("CLAIM_VERIFY_JUDGE", "false")
     monkeypatch.setattr(gc, "_cached_client", _NoModelClient())
     monkeypatch.setattr(gc, "_cached_vertex_client", _NoModelClient())
     monkeypatch.delenv("SMART_RETRIEVAL", raising=False)      # tests of smart retrieval switch it on and fake the model
+
+
+@pytest.fixture()
+def legacy_style(monkeypatch):
+    """Runs a test under ANSWER_STYLE=legacy: the earlier fixed layout, sales voice, plain-language rewrite and trimming limits (kept for rollback)."""
+    monkeypatch.setenv("ANSWER_STYLE", "legacy")

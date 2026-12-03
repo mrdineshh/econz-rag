@@ -177,7 +177,9 @@ def test_how_much_an_answer_keeps_is_a_setting_and_the_writers_instruction_follo
 # ── the guard: no tunable or word list back in the code ──────────────────────────
 
 GUARDED = ["conversation/query_vocab.py", "conversation/need_reader.py", "conversation/query_understanding_agent.py",
-           "retrieval/query_plan.py", "retrieval/relevance.py", "generation/tighten.py", "retrieval/retrieval_pipeline.py"]
+           "retrieval/query_plan.py", "retrieval/relevance.py", "generation/tighten.py", "retrieval/retrieval_pipeline.py",
+           "generation/claim_verifier.py", "generation/library_support.py", "generation/response_validator.py", "generation/copy_guard.py",
+           "retrieval/adaptive.py", "retrieval/lexical.py", "context/context_optimizer.py"]
 
 
 @pytest.mark.parametrize("relative", GUARDED)

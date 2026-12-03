@@ -17,24 +17,24 @@ def _system(intent):
     return system
 
 
-def test_a_list_asks_for_the_name_and_one_line_not_the_detail():
+def test_a_list_asks_for_the_name_and_one_line_not_the_detail(legacy_style):
     system = _system(IntentType.USE_CASE_DISCOVERY)
     assert "NAME AND ONE LINE EACH" in system and "exactly ONE bullet" in system
     assert "No \"Challenge:\", \"Solution:\" or \"Outcome:\" labels" in system
     assert "Return a grounded catalog" in system and "Client Context" not in system    # the old three-claim catalogue is gone
 
 
-def test_a_single_use_case_still_gets_the_full_structure():
+def test_a_single_use_case_still_gets_the_full_structure(legacy_style):
     system = _system(IntentType.FACTUAL_LOOKUP)
     assert '"Challenge: ..."' in system and "NAME AND ONE LINE" not in system
 
 
-def test_a_specific_follow_up_question_is_required_for_lists_and_ideas():
+def test_a_specific_follow_up_question_is_required_for_lists_and_ideas(legacy_style):
     system = _system(IntentType.USE_CASE_DISCOVERY)
     assert "it is REQUIRED" in system and "2 or 3 concrete choices" in system and "Would you like to know more" in system
 
 
-def test_the_language_rules_are_in_every_answer():
+def test_the_language_rules_are_in_every_answer(legacy_style):
     for intent in (IntentType.USE_CASE_DISCOVERY, IntentType.FACTUAL_LOOKUP, IntentType.CROSS_DOMAIN_SYNTHESIS):
         system = _system(intent)
         assert "PLAIN ENGLISH" in system and "Say \"use\" not \"leverage\"" in system and "spelling mistakes" in system

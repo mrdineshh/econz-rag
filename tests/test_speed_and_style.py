@@ -151,7 +151,7 @@ def test_a_failing_rewrite_keeps_the_first_answer(gen_env, monkeypatch):
     assert resp.sections[0].claims[0].text == SOURCE
 
 
-def test_the_style_rules_ask_for_synthesis_not_transcription():
+def test_the_style_rules_ask_for_synthesis_not_transcription(legacy_style):
     from src.generation.prompt_builder_v2 import build_prompt
     from src.generation.intent_classifier import IntentType
 

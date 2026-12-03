@@ -105,7 +105,7 @@ def test_ordinal_references_pick_the_right_item():
     assert section_for_ordinal(turn, 9) is None
 
 
-def test_repeated_labels_collapse_into_one_bullet():
+def test_repeated_labels_collapse_into_one_bullet(legacy_style):
     from src.generation.render_markdown import render_sections_markdown
     from src.generation.response_models import CitedClaim, EvidenceLevel, GroundedResponse, GroundedSection
 

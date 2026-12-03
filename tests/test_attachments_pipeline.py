@@ -121,7 +121,7 @@ def test_a_yes_to_the_offer_brings_the_file_along_and_asks_for_relevant_use_case
     store = InMemoryConversationStore()
     _run(ScopeVerdict("NONE"), ATTACHMENTS, query="which industry does this document align with", store=store)
     resp, seen, _, _ = _run(ScopeVerdict("NONE"), None, query="yes please, aim it at a vice chancellor", store=store)
-    assert "ATT-1-1" in [i.chunk_id for i in seen["evidence"].items] or resp.grounded_response.out_of_scope   # the file was in play, never dropped
+    assert resp.grounded_response.out_of_scope or "ATT-1-1" in [i.chunk_id for i in seen["evidence"].items]   # the file was in play, never dropped (checked first: with no model to plan the search there is no generation, so no evidence was seen)
     turn = store.get_state("conv-att").turns[-1] if hasattr(store, "get_state") else None
     if turn is not None:
         assert "relevant use cases" in turn.user_query.lower() and "vice chancellor" in turn.user_query.lower()

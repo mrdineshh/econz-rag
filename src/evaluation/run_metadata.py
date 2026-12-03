@@ -133,9 +133,13 @@ def models_and_settings() -> Dict[str, Any]:
             settings[name] = getattr(cfg, name)
         except Exception:
             settings[name] = None
+    try:
+        rag_flags = cfg.rag_flags()          # the redesign's switches as the run saw them (profile included): a report says WHICH pipeline it tested
+    except Exception:
+        rag_flags = {}
     return {
         "generation_model": cfg.GENERATION_MODEL, "chat_model": cfg.CHAT_MODEL, "embedding_model": EMBEDDING_MODEL,
-        "settings": settings,
+        "settings": settings, "rag_flags": rag_flags,
     }
 
 

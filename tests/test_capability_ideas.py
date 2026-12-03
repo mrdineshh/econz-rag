@@ -119,12 +119,14 @@ def test_a_sceptical_second_look_drops_capabilities_it_does_not_confirm(monkeypa
     assert match.relevant_doc_ids == ["RET-004"] and [i.chunk_id for i in pkg.items] == ["RET-1"]
 
 
-def test_a_confirmation_must_point_at_real_words_of_the_need(monkeypatch):
-    # seen live: "Workforce Intelligence" was confirmed for "plan orbital launch schedules" (a staffing need nobody stated)
+def test_a_confirmation_must_say_a_part_of_the_need_it_serves(monkeypatch):
+    # seen live: "Workforce Intelligence" was confirmed for "plan orbital launch schedules" (a staffing need nobody stated).
+    # What a capability is said to serve is now judged by MEANING (see tests/test_evidence_expansion.py), not by three copied words: a
+    # part that is not about the need is rejected, a part that is about it is accepted however it is worded.
     judge = {"verdict": "IDEAS", "relevant_doc_ids": ["RET-004"], "reasoning": "x"}
-    _fake_model(monkeypatch, PLAN, judge, confirm_words="optimise staffing of launch crews")     # words that are not in the need
+    _fake_model(monkeypatch, PLAN, judge, confirm_words="optimise staffing of launch crews")     # not about the need
     assert find_capability_evidence(REQUEST, _search)[0] is None
-    _fake_model(monkeypatch, PLAN, judge, confirm_words="patients wait")                         # only two words: too thin
+    _fake_model(monkeypatch, PLAN, judge, confirm_words="")                                      # says nothing it serves
     assert find_capability_evidence(REQUEST, _search)[0] is None
     _fake_model(monkeypatch, PLAN, judge, confirm_words="how long patients wait before")
     assert find_capability_evidence(REQUEST, _search)[0] is not None
@@ -221,7 +223,7 @@ def test_the_planning_prompt_keeps_the_customers_industry_words_out_of_the_searc
 
 # ── Writing the ideas ─────────────────────────────────────────────────────────
 
-def test_the_ideas_prompt_describes_capabilities_never_delivered_work():
+def test_the_ideas_prompt_describes_capabilities_never_delivered_work(legacy_style):
     pkg = _package([_item("FIN-1", "FIN-001", "Real-time fraud detection")])
     system, _, _ = build_prompt(REQUEST, pkg, IntentType.CROSS_DOMAIN_SYNTHESIS, knowledge_type="synthesis", answer_mode="ideas")
     assert "IDEAS FROM EXISTING CAPABILITIES" in system
@@ -286,7 +288,7 @@ def _turn(monkeypatch, scope, found, cited=("FIN-1",), message=REQUEST, ideas_en
         captured.update(kw, query=query, evidence=[i.chunk_id for i in evidence_package.items])
         return answer if answer is not None else _ideas_answer(list(cited))
 
-    def capability_search(request, search):
+    def capability_search(request, search, **kw):
         searches.append(request)
         return found
 
@@ -341,9 +343,11 @@ def test_an_answer_that_cites_no_capability_is_turned_into_the_refusal(monkeypat
 
 
 def test_adjacent_documents_become_ideas_too(monkeypatch):
-    resp, captured, searches = _turn(monkeypatch, ScopeVerdict("ADJACENT", relevant_doc_ids=["CLD-002"]), None)
+    # the evidence is expanded around them; when the expansion confirms nothing more, the gate's own related documents stand
+    resp, captured, searches = _turn(monkeypatch, ScopeVerdict("ADJACENT", relevant_doc_ids=["CLD-002"]), (None, CapabilityMatch(reasoning="nothing new")))
     assert resp.grounded_response.intent == IDEAS_INTENT and captured["answer_mode"] == "ideas"
-    assert captured["evidence"] == ["CLD-1"] and searches == []                  # the gate's own documents, no second search
+    assert captured["evidence"] == ["CLD-1"] and searches == [REQUEST]
+    assert resp.grounded_response.evidence_basis == "synthesis"
 
 
 def test_covered_requests_are_answered_from_the_library_unchanged(monkeypatch):

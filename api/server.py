@@ -1672,7 +1672,7 @@ def _assemble_turn_response(
                 [i for i in evidence_items if i.chunk_id in cited_chunk_ids]
             )
         # Build clean formatted markdown from validated grounded sections.
-        markdown_body = _render_sections_markdown(grounded)
+        markdown_body = _render_sections_markdown(grounded, evidence_items)
 
         # A use case the system composed (not one found in the knowledge base) says so, up front.
         from src.generation.render_markdown import generated_use_case_notice, is_generated_use_case
@@ -1714,8 +1714,20 @@ def _assemble_turn_response(
             if _extra:
                 markdown_body = f"{markdown_body}\n\n{_extra}".strip()
 
+    # ── Where each part of the answer comes from ─────────────────────────────
+    _citation_sources, _claim_citations = [], []
+    if grounded.sections:
+        from src.generation.render_markdown import citation_index
+        _numbers, _citation_sources = citation_index(grounded, evidence_items)
+        _by_chunk = {i.chunk_id: i for i in evidence_items}
+        for _section in grounded.sections:
+            for _claim in _section.claims:
+                _docs = sorted({_numbers[_by_chunk[c].document_id] for c in (_claim.chunk_ids or []) if c in _by_chunk and _by_chunk[c].document_id in _numbers})
+                _claim_citations.append({"section": _section.label, "text": _claim.text, "level": getattr(_claim.level, "value", _claim.level),
+                                         "chunk_ids": list(_claim.chunk_ids or []), "sources": _docs})
+
     # ── Assemble response object ─────────────────────────────────────────────
-    primary_title = grounded.sections[0].label if grounded.sections else "Econz Solution Intelligence"
+    primary_title = (grounded.sections[0].label if grounded.sections else "") or "Econz Solution Intelligence"
     primary_body = markdown_body
 
     # Key rule: only set 'chat_response' for actual CHAT intents.
@@ -1742,6 +1754,10 @@ def _assemble_turn_response(
             "chunk_ids_used": grounded.chunk_ids_used,
             "evidence_summary": grounded.evidence_summary,
             "generation_model": grounded.generation_model,
+            # The sources the answer rests on, numbered in the order it first cites them (the same numbers the in-text markers use when they are on),
+            # and, for each statement, the sources it cites: where in the library each part of the answer comes from.
+            "citations": _citation_sources,
+            "claim_citations": _claim_citations,
         },
         "overall_status": "verified" if grounded.is_grounded else "unverified",
     }
@@ -2589,6 +2605,10 @@ def drive_upload_deliverable(req: UploadDeliverableRequest, uid: str = Depends(g
     temp_dir = Path(tempfile.gettempdir()) / ("econz_pptx_outputs" if is_pptx else "econz_docx_outputs")
     local_file = temp_dir / safe_name
 
+    # Only a file built for THIS person (as with the download link): otherwise anyone signed in who knew a generated file's name could send
+    # somebody else's deck or document to their own Drive.
+    if not (safe_name.endswith(".pptx") or safe_name.endswith(".docx")) or not user_owns_artifact(uid, safe_name):
+        raise HTTPException(status_code=404, detail=f"Deliverable file '{safe_name}' not found.")
     if not local_file.exists():
         raise HTTPException(status_code=404, detail=f"Deliverable file '{safe_name}' not found locally.")
 

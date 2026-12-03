@@ -75,7 +75,7 @@ def test_only_the_use_case_formats_keep_the_challenge_solution_outcome_layout():
             assert "No Challenge, Solution or Outcome labels" in spec["instruction"], key
 
 
-def test_the_formats_are_data_and_an_edit_applies_at_once(monkeypatch, tmp_path):
+def test_the_formats_are_data_and_an_edit_applies_at_once(legacy_style, monkeypatch, tmp_path):
     data = json.loads((ap._DEFAULT_PATH).read_text(encoding="utf-8"))
     data["formats"]["direct_answer"]["instruction"] = "Answer in exactly one word."
     path = tmp_path / "formats.json"
@@ -92,7 +92,7 @@ def test_a_broken_formats_file_gives_no_plan_not_a_wrong_one(monkeypatch, tmp_pa
     assert ap.plan_answer(_understanding("list", "list"), _need()) is None
 
 
-def test_the_limits_in_the_instructions_come_from_settings(monkeypatch):
+def test_the_limits_in_the_instructions_come_from_settings(legacy_style, monkeypatch):
     assert "at most 3 sections" in ap.plan_answer(_understanding("document", "summarise"), _need()).instruction
     monkeypatch.setenv("ANSWER_MAX_SECTIONS", "5")
     assert "at most 5 sections" in ap.plan_answer(_understanding("document", "summarise"), _need()).instruction
@@ -124,7 +124,7 @@ def test_the_persons_words_are_not_repeated_when_they_are_the_query():
     assert user.count("do we have a crm") + user.count("Do we have a CRM") == 1
 
 
-def test_each_kind_of_question_gets_its_own_shape_not_one_template():
+def test_each_kind_of_question_gets_its_own_shape_not_one_template(legacy_style):
     prompts = {k: _prompt(ap.plan_answer(_understanding(t, i), _need()))[0] for k, (t, i) in
                {"direct": ("yes_no", ""), "compare": ("comparison", "compare"), "steps": ("steps", "how_to"), "summary": ("document", "summarise")}.items()}
     assert len(set(prompts.values())) == 4
@@ -135,12 +135,12 @@ def test_each_kind_of_question_gets_its_own_shape_not_one_template():
         assert "ONE STRUCTURE EVERY TIME" not in p and "Follow the ANSWER FORMAT (Challenge" not in p
 
 
-def test_the_long_standing_layout_still_applies_where_it_is_meant_to():
+def test_the_long_standing_layout_still_applies_where_it_is_meant_to(legacy_style):
     system, _, _ = _prompt(ap.plan_answer(_understanding("single_solution", "explain"), _need()))
     assert "ONE STRUCTURE EVERY TIME" in system
 
 
-def test_no_plan_means_the_prompt_is_exactly_as_before():
+def test_no_plan_means_the_prompt_is_exactly_as_before(legacy_style):
     with_none = build_prompt("q", _package(), IntentType.FACTUAL_LOOKUP)
     assert "ANSWER SHAPE FOR THIS QUESTION" not in with_none[0] and "Kind of answer wanted" not in with_none[1]
     assert "ONE STRUCTURE EVERY TIME" in with_none[0]

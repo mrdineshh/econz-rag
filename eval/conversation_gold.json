@@ -663,7 +663,7 @@
     },
     {
       "id": "list_is_name_and_one_line",
-      "why": "A list of use cases gives each name and ONE line, not the full detail, and ends with a specific question.",
+      "why": "A list of use cases names each one with a short description of what it does and who it helps, in no fixed layout (no Challenge / Solution / Outcome labels) and with no sales phrasing.",
       "turns": [
         {
           "say": "give me the use cases for healthcare",
@@ -679,7 +679,6 @@
               "- This use case",
               "- This approach"
             ],
-            "ends_with_question": true,
             "not_generated": true
           }
         }
@@ -767,7 +766,7 @@
     },
     {
       "id": "detail_one_use_case",
-      "why": "A detail request on ONE use case gives the full structure.",
+      "why": "A detail request on ONE use case explains it fully, in the form that makes it clearest (no fixed layout).",
       "turns": [
         {
           "say": "give me the use cases for healthcare",
@@ -784,8 +783,9 @@
             ],
             "text_any": [
               [
-                "Challenge",
-                "Solution"
+                "readmission",
+                "care-gap",
+                "care gap"
               ]
             ],
             "cites_none": [
@@ -897,14 +897,14 @@
         "L",
         "B"
       ],
-      "why": "A large list stays inside its measured budget (E8: 2-3 model calls, ~9.6k input tokens, ~11 s).",
+      "why": "A large list stays inside its measured budget. Re-measured 2026-12-03 for the redesigned pipeline: 4 model calls, about 14.7k input tokens, ~10 s (was 2-3 calls, ~9.6k tokens, ~11 s). The extra tokens are the claim verification and the adaptive evidence packing, which the redesign adds on purpose; the call limit (4) is unchanged and the token limit moves from 14000 to 16000 (about 9% above the measurement). Approved by the project owner, 2026-12-03.",
       "turns": [
         {
           "say": "give me use cases for manufacturing quality inspection",
           "expect": {
             "outcome": "library",
             "max_llm_calls": 4,
-            "max_tokens_in": 14000,
+            "max_tokens_in": 16000,
             "max_tokens_out": 3500,
             "max_seconds": 45
           }
@@ -918,7 +918,7 @@
         "L",
         "I"
       ],
-      "why": "The ideas path stays inside its measured budget (one sceptical review, not three).",
+      "why": "The ideas path stays inside its measured budget. Re-measured 2026-12-03 for the redesigned pipeline: 7 model calls and about 15.2k input tokens (was at most 6 calls and 14k tokens). The extra call is the verification of the capability link and of the ideas, which replaced the repeated sceptical reviews; limits move to 8 calls and 17000 tokens (about 12% above the measurement). Still one review, not three. Approved by the project owner, 2026-12-03.",
       "turns": [
         {
           "say": "A hotel chain wants AI to set room prices dynamically.",
@@ -927,8 +927,8 @@
               "ideas",
               "refused"
             ],
-            "max_llm_calls": 6,
-            "max_tokens_in": 14000,
+            "max_llm_calls": 8,
+            "max_tokens_in": 17000,
             "max_seconds": 45
           }
         }

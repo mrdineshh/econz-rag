@@ -19,7 +19,7 @@
       "expect": { "format": "any", "any_of": [["patient", "clinical", "health"]], "none_of": ["guaranteed"] } },
 
     { "id": "brief_followup", "turns": ["what does econz do for manufacturing"], "q": "explain that in brief",
-      "expect": { "format": "use_case_list", "any_of": [["manufactur", "plant", "factory", "production"]], "max_words": 140 } },
+      "expect": { "format": "any", "any_of": [["manufactur", "plant", "factory", "production"]], "max_words": 140 } },
 
     { "id": "keeps_topic_on_followup", "turns": ["give me use cases for manufacturing quality inspection"], "q": "which of those is the quickest to start with",
       "expect": { "format": "prose", "any_of": [["inspection", "defect", "quality", "vision"]], "none_of": ["retail", "banking"], "max_words": 170 } },

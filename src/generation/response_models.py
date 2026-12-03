@@ -105,6 +105,9 @@ class CitedClaim(BaseModel):
     level: EvidenceLevel
     chunk_ids: List[str] = Field(default_factory=list)
     validation_note: Optional[str] = None  # e.g. "chunk_id not in package" for UNSUPPORTED
+    # How well the cited text backs the claim (0 to 1), measured once by claim_verifier when the answer was validated, so the library-support
+    # measure does not repeat it. None for claims that were not measured (older stored answers, fixed texts).
+    support: Optional[float] = None
 
 
 class GroundedSection(BaseModel):
@@ -181,6 +184,20 @@ class GroundedResponse(BaseModel):
     out_of_scope: bool = Field(
         False,
         description="True only when the EvidencePackage is empty/irrelevant (not the same as UNSUPPORTED).",
+    )
+
+    # ── What kind of support the answer rests on ──────────────────────────────
+    evidence_basis: str = Field(
+        "",
+        description=(
+            "'direct' (a library document addresses the question), 'synthesis' (no single document does; the answer combines related capabilities "
+            "that retrieved evidence supports, and says so) or 'insufficient' (the library holds nothing that supports an answer, even after "
+            "searching for related and distributed evidence). Set by the pipeline; empty when not judged."
+        ),
+    )
+    expansion: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        description="The stages of evidence expansion that led here (queries, candidates, outcome), for the logs and the admin view. Set by the pipeline.",
     )
 
     # ── Ideas: the existing library cases they were related to ────────────────

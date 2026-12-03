@@ -5,29 +5,28 @@ Whether an answer is FOUND in the library or COMPOSED from it.
 
 The guard against inventing use cases used to count the share of claims the model labelled DERIVED. That label is the model's own judgement and
 moves from run to run: the same healthcare list came back with more than half its claims "derived" in about 3 runs in 10, and was refused as
-if it were an invented use case. Measured instead by what the answer actually says, a list of real library use cases and an invented one are
-far apart:
+if it were an invented use case. So it is measured from what the answer actually says:
 
-    support of a claim  = the share of its words (ignoring filler) that appear in the library text it cites
-    support of an answer = the average over its claims (a claim that cites nothing counts as 0)
+    support of a claim  = how well the library text it cites backs it (src/generation/claim_verifier.py)
+    support of an answer = the average over its claims (a claim that cites nothing, or states a figure or name its source lacks, counts as 0)
 
-    real library lists, whichever way the model labelled them      0.66 - 0.73, every claim cited
-    an invented use case (stitched from capabilities)              0.14 - 0.15, half the claims cite nothing
+How a claim is judged is the verifier's: by MEANING, against all the chunks the claim cites, with figures and names checked exactly. It used to
+be the share of the claim's words found in its source, which pulled against the copy guard (the more faithfully the writer put the source in its own
+words, the lower the score, and a good answer was refused as composed). The word measure remains only as the fallback for when meaning cannot be
+measured (`claim_support`), calibrated as before:
+
+    real library lists, whichever way the model labelled them      0.66 - 0.73 by wording; measured by meaning: see tests/test_claim_verification.py
+    an invented use case (stitched from capabilities)              0.14 - 0.15 by wording
 
 The answer's support is measured on the text the model wrote, before it is reworded for readers, and stored on the response. An answer whose
-support is below LIBRARY_SUPPORT_MIN counts as composed. Pure text arithmetic: no model call.
+support is below LIBRARY_SUPPORT_MIN counts as composed. No model call of its own: the validator has usually measured every claim already.
 """
 from __future__ import annotations
 
 import re
-from typing import Any, Iterable, Optional
+from typing import Any, Callable, Iterable, List, Optional
 
-_STOP = frozenset(
-    "the a an and or of for to in on at by with from as is are be it its this that these those their they can will help helps use using used "
-    "into than then also such more most each per via".split())
-# Lines that recommend or hedge rather than state what the library says: not part of the measurement.
-_NOT_A_STATEMENT = re.compile(r"^\s*(Next step|To validate|Note)\s*:", re.I)
-_LABEL = re.compile(r"^\s*(Challenge|Solution|Outcome|Capability|How it works|What it takes|In practice|Goal|Need|Idea)\s*:\s*", re.I)
+from src.generation import claim_verifier
 
 
 def _stem(word: str) -> str:
@@ -38,27 +37,56 @@ def _stem(word: str) -> str:
 
 
 def _words(text: str) -> set:
-    return {_stem(w) for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if w not in _STOP and len(w) > 2}
+    stop = claim_verifier._stopwords()
+    return {_stem(w) for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if w not in stop and len(w) > 2}
 
 
 def claim_support(text: str, cited_text: str) -> float:
-    """The share of the claim's content words found in the text it cites (0.0 when it cites nothing or says nothing)."""
-    mine = _words(_LABEL.sub("", text or "", count=1))
+    """
+    The WORDING measure: the share of the claim's content words found in the text it cites (0.0 when it cites nothing or says nothing). Used
+    only when meaning cannot be measured; a faithful paraphrase scores low on it.
+    """
+    mine = _words(claim_verifier.strip_label(text or ""))
     if not mine or not (cited_text or "").strip():
         return 0.0
     return len(mine & _words(cited_text)) / len(mine)
 
 
-def answer_support(sections: Iterable[Any], evidence_items: Iterable[Any]) -> Optional[float]:
-    """The average support of an answer's claims, or None when there is nothing to measure."""
-    by_id = {getattr(i, "chunk_id", None): i for i in (evidence_items or [])}
-    scores = []
+def answer_support(sections: Iterable[Any], evidence_items: Iterable[Any], embedder: Optional[Callable] = None,
+                   judge: Optional[Callable] = None) -> Optional[float]:
+    """
+    The average support of an answer's claims, or None when there is nothing to measure. A claim the validator already measured (it carries
+    `support`) is not measured again; the others are verified together, in one pass.
+    """
+    evidence_items = list(evidence_items or [])
+    scores: List[Optional[float]] = []
+    blocked: List[bool] = []
+    pending: List[tuple] = []
     for section in sections or []:
         for claim in getattr(section, "claims", []) or []:
             text = getattr(claim, "text", "") or ""
-            if not text.strip() or _NOT_A_STATEMENT.match(text):
+            if not text.strip() or not claim_verifier.is_statement(text):
                 continue
-            cited = " ".join(
-                (getattr(by_id[c], "content", "") or "") for c in (getattr(claim, "chunk_ids", None) or []) if c in by_id)
-            scores.append(claim_support(text, cited))
-    return round(sum(scores) / len(scores), 3) if scores else None
+            known = getattr(claim, "support", None)
+            if known is not None:
+                scores.append(float(known))
+                blocked.append(getattr(getattr(claim, "level", None), "value", getattr(claim, "level", None)) == "UNSUPPORTED")
+            else:
+                scores.append(None)
+                blocked.append(False)
+                pending.append((len(scores) - 1, text, list(getattr(claim, "chunk_ids", None) or [])))
+    if pending:
+        verdicts = claim_verifier.verify_claims([(t, ids) for _, t, ids in pending], evidence_items, embedder=embedder, judge=judge)
+        for (slot, _, _), verdict in zip(pending, verdicts):
+            scores[slot], blocked[slot] = verdict.support, verdict.blocked
+    if not scores:
+        return None
+    # A claim that was blocked is not shown when the answer has backed content (render_markdown drops it), so it does not weigh on the lines that
+    # are shown: one embellished sentence must not make a real answer count as composed. When MOST of what the writer said was blocked, the
+    # answer is mostly not from the library, and the blocked claims count (as zero).
+    from src.config import cfg
+    kept = [s for s, b in zip(scores, blocked) if not b]
+    if not kept:
+        return 0.0
+    counted = scores if (len(scores) - len(kept)) / len(scores) >= cfg.LIBRARY_BLOCKED_SHARE_MAX else kept
+    return round(sum(counted) / len(counted), 3)

@@ -1,0 +1,581 @@
+{
+ "description": "Questions whose complete answer needs evidence from two or more documents. Built by scripts/build_multidoc_gold.py from real chunk pairs of the library; `expect` lists the supporting chunks' document and section (a known set, not every chunk that could help). Rebuild after the library changes.",
+ "cases": [
+  {
+   "id": "parallel-01",
+   "kind": "parallel",
+   "q": "How can machine learning tools reduce unexpected equipment downtime while ensuring compliance with life sciences regulations?",
+   "similarity": 0.805,
+   "expect": [
+    {
+     "doc": "doc_manufacturing_one_pager",
+     "section": "Key Pillars"
+    },
+    {
+     "doc": "doc_pharma_one_pager",
+     "section": "Key Pillars"
+    }
+   ]
+  },
+  {
+   "id": "parallel-02",
+   "kind": "parallel",
+   "q": "Which architecture utilizes Pub/Sub alongside Vertex AI for both machinery upkeep and distribution tracking?",
+   "similarity": 0.819,
+   "expect": [
+    {
+     "doc": "doc_manufacturing_use_cases",
+     "section": "Use Case 2: Predictive Maintenance on Production Equipment"
+    },
+    {
+     "doc": "doc_pharma_use_cases",
+     "section": "Use Case 5: Supply Chain and Serialization Analytics"
+    }
+   ]
+  },
+  {
+   "id": "parallel-03",
+   "kind": "parallel",
+   "q": "What accounts for the difference in difficulty ratings between the two predictive inventory planning strategies?",
+   "similarity": 0.907,
+   "expect": [
+    {
+     "doc": "doc_manufacturing_use_cases",
+     "section": "Use Case 4: Supply Chain Visibility and Demand Forecasting"
+    },
+    {
+     "doc": "doc_retail_use_cases",
+     "section": "Use Case 2: Demand Forecasting and Inventory Optimization"
+    }
+   ]
+  },
+  {
+   "id": "parallel-04",
+   "kind": "parallel",
+   "q": "What is the implementation difficulty for both automated client help bots and machine-based visual flaw detection systems?",
+   "similarity": 0.824,
+   "expect": [
+    {
+     "doc": "doc_digital_native_use_cases",
+     "section": "Use Case 6: Customer Support AI Agents"
+    },
+    {
+     "doc": "doc_manufacturing_use_cases",
+     "section": "Use Case 1: Computer-Vision-Based Quality and Defect Inspection"
+    }
+   ]
+  },
+  {
+   "id": "parallel-05",
+   "kind": "parallel",
+   "q": "Which tools should we propose for building AI features and analyzing loan portfolios?",
+   "similarity": 0.84,
+   "expect": [
+    {
+     "doc": "doc_digital_native_technical_overview",
+     "section": "Relevant GCP Services for Digital Native Workloads"
+    },
+    {
+     "doc": "doc_nbfc_technical_overview",
+     "section": "Relevant GCP Services"
+    }
+   ]
+  },
+  {
+   "id": "parallel-06",
+   "kind": "parallel",
+   "q": "How do financial services architectures and retail setups differ in their approach to ingesting data from source systems?",
+   "similarity": 0.835,
+   "expect": [
+    {
+     "doc": "doc_bfsi_technical_overview",
+     "section": "Reference Architecture (Textual)"
+    },
+    {
+     "doc": "doc_retail_technical_overview",
+     "section": "Reference Architecture (Textual)"
+    }
+   ]
+  },
+  {
+   "id": "parallel-07",
+   "kind": "parallel",
+   "q": "How can we combine streaming event pipelines and centralized warehouse technologies to improve both user engagement tracking and client retention analytics?",
+   "similarity": 0.808,
+   "expect": [
+    {
+     "doc": "doc_bfsi_use_cases",
+     "section": "6. Customer 360 and Personalization Analytics"
+    },
+    {
+     "doc": "doc_digital_native_use_cases",
+     "section": "Use Case 3: Real-Time Product Analytics and Growth Dashboards"
+    }
+   ]
+  },
+  {
+   "id": "parallel-08",
+   "kind": "parallel",
+   "q": "How do digital native architectures compare to financial setups regarding the specific tools used for ingestion and business intelligence visualization?",
+   "similarity": 0.82,
+   "expect": [
+    {
+     "doc": "doc_bfsi_technical_overview",
+     "section": "Reference Architecture (Textual)"
+    },
+    {
+     "doc": "doc_digital_native_technical_overview",
+     "section": "Reference Architecture Pattern"
+    }
+   ]
+  },
+  {
+   "id": "parallel-09",
+   "kind": "parallel",
+   "q": "What is the difference in deployment complexity between the automated workflow for medical billing and the triage system for safety alerts?",
+   "similarity": 0.822,
+   "expect": [
+    {
+     "doc": "doc_healthcare_use_cases",
+     "section": "4. Claims Processing Automation"
+    },
+    {
+     "doc": "doc_pharma_use_cases",
+     "section": "Use Case 8: Adverse Event Report Triage"
+    }
+   ]
+  },
+  {
+   "id": "parallel-10",
+   "kind": "parallel",
+   "q": "Which managed tools are available for building generative AI features and containerizing legacy workloads in both life sciences and clinical environments?",
+   "similarity": 0.875,
+   "expect": [
+    {
+     "doc": "doc_pharma_technical_overview",
+     "section": "Relevant GCP Services for Pharma"
+    },
+    {
+     "doc": "doc_healthcare_technical_overview",
+     "section": "Relevant Google Cloud Services for Healthcare"
+    }
+   ]
+  },
+  {
+   "id": "parallel-11",
+   "kind": "parallel",
+   "q": "How are APIs managed when exposing user-facing chat tools in both banking and IT modernization setups?",
+   "similarity": 0.863,
+   "expect": [
+    {
+     "doc": "doc_bfsi_technical_overview",
+     "section": "Reference Architecture (Textual)"
+    },
+    {
+     "doc": "doc_it_ites_technical_overview",
+     "section": "Reference Architecture (Textual)"
+    }
+   ]
+  },
+  {
+   "id": "parallel-12",
+   "kind": "parallel",
+   "q": "How do both frameworks utilize machine learning tools to enhance user interactions and operational workflows?",
+   "similarity": 0.836,
+   "expect": [
+    {
+     "doc": "doc_bfsi_one_pager",
+     "section": "Key Pillars"
+    },
+    {
+     "doc": "doc_pharma_one_pager",
+     "section": "Key Pillars"
+    }
+   ]
+  },
+  {
+   "id": "complementary-01",
+   "kind": "complementary",
+   "q": "How do machine learning recommendation engines utilize centralized customer metrics to enhance purchasing metrics?",
+   "similarity": 0.766,
+   "expect": [
+    {
+     "doc": "doc_retail_one_pager",
+     "section": "Key Pillars"
+    },
+    {
+     "doc": "doc_retail_use_cases",
+     "section": "Use Case 1: AI-Powered Product Recommendations and Personalization"
+    }
+   ]
+  },
+  {
+   "id": "complementary-02",
+   "kind": "complementary",
+   "q": "What tools are needed to train personalized recommendation models on unified purchase data?",
+   "similarity": 0.806,
+   "expect": [
+    {
+     "doc": "doc_retail_technical_overview",
+     "section": "Relevant Google Cloud Services"
+    },
+    {
+     "doc": "doc_retail_use_cases",
+     "section": "Use Case 1: AI-Powered Product Recommendations and Personalization"
+    }
+   ]
+  },
+  {
+   "id": "complementary-03",
+   "kind": "complementary",
+   "q": "What business challenges does the conversational knowledge assistant solve for delivery staff?",
+   "similarity": 0.812,
+   "expect": [
+    {
+     "doc": "doc_it_ites_one_pager",
+     "section": "Top Use Cases"
+    },
+    {
+     "doc": "doc_it_ites_use_cases",
+     "section": "Use Case 1: AI-Powered Internal Knowledge Copilot for Delivery Teams"
+    }
+   ]
+  },
+  {
+   "id": "complementary-04",
+   "kind": "complementary",
+   "q": "How do machine vision models catch flaws more reliably on fast production lines?",
+   "similarity": 0.802,
+   "expect": [
+    {
+     "doc": "doc_manufacturing_one_pager",
+     "section": "Key Pillars"
+    },
+    {
+     "doc": "doc_manufacturing_use_cases",
+     "section": "Use Case 1: Computer-Vision-Based Quality and Defect Inspection"
+    }
+   ]
+  },
+  {
+   "id": "complementary-05",
+   "kind": "complementary",
+   "q": "How can life sciences organizations address the exponential growth of investigation findings spread across disparate external partners?",
+   "similarity": 0.713,
+   "expect": [
+    {
+     "doc": "doc_pharma_technical_overview",
+     "section": "Industry Drivers for Cloud and AI Adoption"
+    },
+    {
+     "doc": "doc_pharma_use_cases",
+     "section": "Use Case 7: R&D Collaboration Data Platform"
+    }
+   ]
+  },
+  {
+   "id": "complementary-06",
+   "kind": "complementary",
+   "q": "How does the pipeline architecture for connected health devices maintain data residency and audit obligations?",
+   "similarity": 0.696,
+   "expect": [
+    {
+     "doc": "doc_healthcare_technical_overview",
+     "section": "Compliance and Governance Considerations"
+    },
+    {
+     "doc": "doc_healthcare_use_cases",
+     "section": "8. Remote Patient Monitoring Data Pipelines"
+    }
+   ]
+  },
+  {
+   "id": "complementary-07",
+   "kind": "complementary",
+   "q": "How are modernized core banking microservices exposed to customer-facing applications in a secure cloud setup?",
+   "similarity": 0.755,
+   "expect": [
+    {
+     "doc": "doc_bfsi_technical_overview",
+     "section": "Reference Architecture (Textual)"
+    },
+    {
+     "doc": "doc_bfsi_use_cases",
+     "section": "5. Core Banking Modernization to Cloud-Native Architecture"
+    }
+   ]
+  },
+  {
+   "id": "complementary-08",
+   "kind": "complementary",
+   "q": "How do cloud-based machine learning models process field-collected data to evaluate borrowers lacking traditional credit histories?",
+   "similarity": 0.783,
+   "expect": [
+    {
+     "doc": "doc_nbfc_technical_overview",
+     "section": "Reference Architecture (Text Description)"
+    },
+    {
+     "doc": "doc_nbfc_use_cases",
+     "section": "Alternative Credit Scoring for Thin-File Customers"
+    }
+   ]
+  },
+  {
+   "id": "complementary-09",
+   "kind": "complementary",
+   "q": "How can we address strict compliance audits when deploying an automated support ticket triage solution?",
+   "similarity": 0.698,
+   "expect": [
+    {
+     "doc": "doc_it_ites_technical_overview",
+     "section": "Security and Compliance Considerations"
+    },
+    {
+     "doc": "doc_it_ites_use_cases",
+     "section": "Use Case 2: Automated Ticket Triage and Support"
+    }
+   ]
+  },
+  {
+   "id": "complementary-10",
+   "kind": "complementary",
+   "q": "How do generative AI tools help service providers protect profit margins under pricing pressure?",
+   "similarity": 0.767,
+   "expect": [
+    {
+     "doc": "doc_it_ites_one_pager",
+     "section": "Key Pillars"
+    },
+    {
+     "doc": "doc_it_ites_technical_overview",
+     "section": "Modernization Drivers in IT/ITES"
+    }
+   ]
+  },
+  {
+   "id": "complementary-11",
+   "kind": "complementary",
+   "q": "How do we predict patient care-gap risks using historical data?",
+   "similarity": 0.728,
+   "expect": [
+    {
+     "doc": "doc_healthcare_one_pager",
+     "section": "Top Use Cases"
+    },
+    {
+     "doc": "doc_healthcare_use_cases",
+     "section": "6. Care-Gap and Readmission Risk Prediction"
+    }
+   ]
+  },
+  {
+   "id": "complementary-12",
+   "kind": "complementary",
+   "q": "Which machine learning services support compliance-focused review processes for drug submissions?",
+   "similarity": 0.735,
+   "expect": [
+    {
+     "doc": "doc_pharma_one_pager",
+     "section": "Key Pillars"
+    },
+    {
+     "doc": "doc_pharma_use_cases",
+     "section": "Use Case 1: AI-Assisted Regulatory Document Review and Summarization"
+    }
+   ]
+  },
+  {
+   "id": "related-01",
+   "kind": "related",
+   "q": "How do streaming tools and machine learning services combine to support equipment simulation and model-based predictions?",
+   "similarity": 0.723,
+   "expect": [
+    {
+     "doc": "doc_it_ites_technical_overview",
+     "section": "Reference Architecture (Textual)"
+    },
+    {
+     "doc": "doc_manufacturing_use_cases",
+     "section": "Use Case 6: Digital Twin and Simulation Data Pipelines"
+    }
+   ]
+  },
+  {
+   "id": "related-02",
+   "kind": "related",
+   "q": "Which specific tools support phased application modernization and analytics dashboards?",
+   "similarity": 0.765,
+   "expect": [
+    {
+     "doc": "doc_bfsi_one_pager",
+     "section": "Key Pillars"
+    },
+    {
+     "doc": "doc_it_ites_technical_overview",
+     "section": "Relevant GCP Services"
+    }
+   ]
+  },
+  {
+   "id": "related-03",
+   "kind": "related",
+   "q": "How can Vertex AI and GKE be utilized together across different operational areas?",
+   "similarity": 0.75,
+   "expect": [
+    {
+     "doc": "doc_digital_native_technical_overview",
+     "section": "Relevant GCP Services for Digital Native Workloads"
+    },
+    {
+     "doc": "doc_it_ites_one_pager",
+     "section": "Key Pillars"
+    }
+   ]
+  },
+  {
+   "id": "related-04",
+   "kind": "related",
+   "q": "Which tools should we combine to monitor distribution anomalies while analyzing serialization data?",
+   "similarity": 0.729,
+   "expect": [
+    {
+     "doc": "doc_healthcare_technical_overview",
+     "section": "Relevant Google Cloud Services for Healthcare"
+    },
+    {
+     "doc": "doc_pharma_use_cases",
+     "section": "Use Case 5: Supply Chain and Serialization Analytics"
+    }
+   ]
+  },
+  {
+   "id": "related-05",
+   "kind": "related",
+   "q": "How can manufacturers centralize machine telemetry to enable enterprise-wide analytics and future artificial intelligence initiatives?",
+   "similarity": 0.723,
+   "expect": [
+    {
+     "doc": "doc_it_ites_one_pager",
+     "section": "Top Use Cases"
+    },
+    {
+     "doc": "doc_manufacturing_use_cases",
+     "section": "Use Case 5: Plant Floor IoT Data Platform"
+    }
+   ]
+  },
+  {
+   "id": "related-06",
+   "kind": "related",
+   "q": "How does our BigQuery data lake solution handle strict compliance while supporting Vertex AI initiatives?",
+   "similarity": 0.721,
+   "expect": [
+    {
+     "doc": "doc_healthcare_use_cases",
+     "section": "7. Secure PHI Data Lakes"
+    },
+    {
+     "doc": "doc_pharma_one_pager",
+     "section": "Key Pillars"
+    }
+   ]
+  },
+  {
+   "id": "related-07",
+   "kind": "related",
+   "q": "How do machine learning models and data warehouses support longitudinal trend analysis for connected medical device telemetry?",
+   "similarity": 0.723,
+   "expect": [
+    {
+     "doc": "doc_healthcare_use_cases",
+     "section": "8. Remote Patient Monitoring Data Pipelines"
+    },
+    {
+     "doc": "doc_it_ites_technical_overview",
+     "section": "Relevant GCP Services"
+    }
+   ]
+  },
+  {
+   "id": "related-08",
+   "kind": "related",
+   "q": "How can machine learning pipelines accelerate identity verification workflows while safeguarding sensitive customer data in a cloud-based financial services architecture?",
+   "similarity": 0.752,
+   "expect": [
+    {
+     "doc": "doc_bfsi_use_cases",
+     "section": "7. Document Intelligence for Loan and KYC Processing"
+    },
+    {
+     "doc": "doc_nbfc_technical_overview",
+     "section": "Reference Architecture (Text Description)"
+    }
+   ]
+  },
+  {
+   "id": "related-09",
+   "kind": "related",
+   "q": "How can streaming ingestion tools feed into machine learning pipelines to generate personalized user recommendations?",
+   "similarity": 0.749,
+   "expect": [
+    {
+     "doc": "doc_bfsi_use_cases",
+     "section": "6. Customer 360 and Personalization Analytics"
+    },
+    {
+     "doc": "doc_digital_native_technical_overview",
+     "section": "Reference Architecture Pattern"
+    }
+   ]
+  },
+  {
+   "id": "related-10",
+   "kind": "related",
+   "q": "How can analytics tools improve exception monitoring in multi-tier distribution while simultaneously supporting sustainability reporting requirements?",
+   "similarity": 0.75,
+   "expect": [
+    {
+     "doc": "doc_manufacturing_one_pager",
+     "section": "Key Pillars"
+    },
+    {
+     "doc": "doc_pharma_use_cases",
+     "section": "Use Case 5: Supply Chain and Serialization Analytics"
+    }
+   ]
+  },
+  {
+   "id": "related-11",
+   "kind": "related",
+   "q": "How can we improve demand forecasting while also preparing our infrastructure for ESG reporting?",
+   "similarity": 0.746,
+   "expect": [
+    {
+     "doc": "doc_manufacturing_one_pager",
+     "section": "Key Pillars"
+    },
+    {
+     "doc": "doc_retail_use_cases",
+     "section": "Use Case 2: Demand Forecasting and Inventory Optimization"
+    }
+   ]
+  },
+  {
+   "id": "related-12",
+   "kind": "related",
+   "q": "Which tools handle traffic surges for web storefronts while also driving AI-driven search capabilities?",
+   "similarity": 0.749,
+   "expect": [
+    {
+     "doc": "doc_retail_technical_overview",
+     "section": "Relevant Google Cloud Services"
+    },
+    {
+     "doc": "doc_digital_native_one_pager",
+     "section": "Key Pillars"
+    }
+   ]
+  }
+ ]
+}
